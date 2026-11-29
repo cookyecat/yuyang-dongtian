@@ -342,6 +342,18 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
           bD = mix(bD, mix(vec3(.43,.51,.47), vec3(.6,.69,.62), bl), smoothstep(.55, .85, up));
           blue = mix(blue, bD, dm);
           blue = mix(blue, mix(vec3(.47,.36,.25), vec3(.75,.62,.45), bl), smoothstep(.815, .825, vM)*smoothstep(.845, .835, vM)*smoothstep(-284., -290., vW.x)); // 四陽洞的暖赭岩脚（vM≈.83）
+          // v63 二姑峰、芙蓉城、西岭青峰的石柱（vM≈.585，main.js PILLARS）：原画 1263 的石柱通体石青，向阳面浅、背光面深，柱头一抹亮石青，
+          // 往下渐成青灰，脚下才透赭；朝天的坎面、圆头顶上是石绿
+          float pl = smoothstep(.574, .578, vM)*smoothstep(.596, .592, vM)*smoothstep(-214., -211., vW.x)*smoothstep(-136., -139., vW.x);
+          if (pl > 0.) {
+            top = mix(top, smoothstep(.0, .07, vH + up*.08 + (nn - .5)*.04), pl); // 赭色只在柱脚最下一截（埋在云里），不像树干
+            vec3 bA = mix(vec3(.19,.27,.44), vec3(.33,.47,.69), clamp(bl*1.1 - .05, 0., 1.));
+            bA = mix(bA, mix(vec3(.24,.34,.38), vec3(.43,.56,.55), clamp(bl*1.1, 0., 1.)), smoothstep(.586, .59, vM)*.75); // vM≈.59 的几簇偏青绿（原画芙蓉城几瓣是灰绿的）
+            bA = mix(bA, vec3(.43,.57,.77), smoothstep(.5, .95, vH)*smoothstep(.35, .85, lit)*.5);
+            bA = mix(bA, mix(vec3(.27,.32,.37), vec3(.46,.52,.54), bl), smoothstep(.5, .15, vH)*.55);
+            bA = mix(bA, mix(vec3(.36,.48,.42), vec3(.53,.66,.53), bl), smoothstep(.55, .85, up)*.8);
+            blue = mix(blue, bA, pl);
+          }
           // v57 卷尾峡谷两壁（vM≈.97，main.js wallSdf）：淡石绿灰，向阳面发白、背光偏青，只在壁脚透赭；石面不勾遮蔽线（大壁面上会绕成一圈圈木纹），改成竖的斧劈皴
           float gw = smoothstep(.955, .965, vM)*smoothstep(.985, .975, vM)*smoothstep(-392., -396., vW.x);
           vec3 bW = mix(vec3(.37,.44,.43), vec3(.62,.67,.6), clamp(bl*1.15 + .08, 0., 1.));
@@ -428,11 +440,13 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
             float cel = smoothstep(.765, .77, vM)*smoothstep(.85, .84, vM)*smoothstep(-286., -292., vW.x); // 卷尾的山石（水犀洞双头峰、四陽洞洞顶石台等距离场大石）
             hk += .35*cel; // v47 卷尾的山石皴线重一些（原画水犀洞峰上满是竖皴）
             hk *= 1. - max(gw, cel); // v60 卷尾的大石同峡壁：这道皴在大石面上也绕成木纹，改在下面按投影画
+            float plS = smoothstep(.574, .578, vM)*smoothstep(.596, .592, vM)*smoothstep(-214., -211., vW.x)*smoothstep(-136., -139., vW.x); // v63 石柱：大柱面上这道皴同样会绕成木纹，改按投影画（同卷尾大石）
+            hk *= 1. - plS;
             hk *= 1. - gw; // v59 峡壁不用这道竖皴：hp 是世界坐标（几百米）点乘随法线转的切向，法线稍一变 hp 就跳几十格，大壁面上皴线顺着法线的等值线绕成一圈圈木纹。峡壁的皴改在下面按投影画
           #endif
           col = mix(col, col*.76, hemp*steep*hk);
           #ifdef PAINT
-          if (max(gw, cel) > .01) {
+          if (max(max(gw, cel), plS) > .01) {
             // v59 峡壁斧劈皴：一笔笔往下略斜劈的长条淡墨块面，上头落笔重，往下淡出，笔里带干笔的飞白，少数一侧勾一道利边（斧口）。
             // 笔按格子落，一组组的，组与组之间按大块噪声留白（不满壁撒匀）。壁面大体朝南北，取 x–y、z–y 两个投影按法线混
             float ax = 0., al = 0., hv = 0., vl = 0.;
@@ -462,7 +476,7 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
               al = max(al, (1. - smoothstep(fwp*.7, fwp*2. + .015, abs(px + W*.7)))*smoothstep(.3, .6, t)*smoothstep(1., .9, t)*step(h2, .45)*wgt);
             }
             float st = gw*smoothstep(.1, .26, vH)*(1. - smoothstep(.5, .85, up));
-            float sc = cel*(1. - smoothstep(.55, .9, up));
+            float sc = max(cel, plS*.45)*(1. - smoothstep(.55, .9, up));
             col = mix(col, col*.7, hv*.55*sc);
             col = mix(col, INK*.85 + col*.25, vl*.55*sc);
             col = mix(col, col*.76, hv*.5*st);
@@ -1039,12 +1053,12 @@ export function createPost(renderer, { samples = 0, mistSteps = 14, clouds = 16,
           float wa = smoothstep(.46,.72,wn)*band*.8;
           col = mix(col, mix(vec3(.9,.88,.82), vec3(.99,.97,.92), smoothstep(.5,.8,wn)), wa);
           edge *= 1.-wa;
-          // 芙蓉城：几根高山柱（顶 105~146 米）的腰上缠两道云，云带高低随噪声起伏
+          // 芙蓉城：几簇高山柱的腰上缠一道云，云带高低随噪声起伏
           float fz = smoothstep(-220.,-210.,wp.x)*smoothstep(-136.,-146.,wp.x)*smoothstep(-38.,-48.,wp.z)*smoothstep(6.,14.,wp.y-wg);
           if(fz>0.){
             vec3 fq = wp*vec3(.03,.06,.05)+vec3(time*.04,0.,time*.015);
             float fn = n3(fq)*.6 + n3(fq*2.4+vec3(3.,8.,1.))*.4, wob = (n3(vec3(wp.xz*.04, time*.02))-.5)*10.;
-            float fb = max(smoothstep(15.,4.,abs(wp.y-100.+wob)), .9*smoothstep(11.,3.,abs(wp.y-122.-wob*.6)));
+            float fb = smoothstep(10.,3.,abs(wp.y-56.+wob*.6)); // v63 石峰收矮（顶 64~110 米）：只在峰脚上缠一道云（56 米上下），峰头都露在云上（原来两道在 100、122 米，会把新峰头罩白）
             float fa = smoothstep(.3,.6,fn)*fb*fz*.92;
             col = mix(col, mix(vec3(.9,.88,.83), vec3(1.,.98,.93), smoothstep(.45,.8,fn)), fa);
             edge *= 1.-fa;

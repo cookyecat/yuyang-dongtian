@@ -136,7 +136,7 @@ export const PEOPLE = {
     lines: ['…', 'When the heart is far away, the place grows remote of itself.'] },
   zhang: { name: 'Elder with a Staff',
     card: { eye: 'Chaoran Pavilion · IMG_1263', title: 'An Elder and His Boy', body: ['An elder in white walks with a staff; a boy in yellow follows behind with a load on his back.'], tip: '' },
-    lines: ['The Chaoran Pavilion is just ahead. Let us rest our feet before going on.', 'That pillar of rock on the left is called Two Maidens Peak.'] },
+    lines: ['The Chaoran Pavilion is just ahead. Let us rest our feet before going on.', 'Those two rock pillars standing side by side on the left are called Two Maidens Peak.'] },
   zhangt: { name: 'Boy with a Pack',
     card: { eye: 'Chaoran Pavilion · IMG_1263', title: 'Boy with a Pack', body: ['The boy carries a zither case, or perhaps a box of books, behind the elder.'], tip: '' },
     lines: ['Master, please, not so fast!'] },
