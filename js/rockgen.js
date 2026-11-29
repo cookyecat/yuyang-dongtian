@@ -219,3 +219,68 @@ export function sdfArrays(sdf, B, cell, { hy = [B[2], B[3]], tone = 0.78, occ = 
   return { position: new Float32Array(out), normal: new Float32Array(nrm), aH: new Float32Array(aH), aM: new Float32Array(aM), aO: new Float32Array(aO) };
 }
 export { vn3 };
+
+// v63 石柱（二姑峰、芙蓉城）。原来是 spireGeometry 的细长圆锥、顶上收成针尖，远看像一把竹笋（Yang）。
+// 照原画 1263：石柱是宽厚的石青巨柱，截面近乎圆角的方块（有一面宽、一面窄），顶收成歪着的圆头，身上几刀斧劈的斜面、几道竖沟，
+// 脚下外撇，腰上一两道坎；大柱旁边挤着几根矮些的小柱，顶面高低错落。
+// 一根柱 c：{ x, z, y0 脚, top 顶, r 半径, asp 宽窄比, ry 宽面朝向, lean:[lx, lz] 顶部偏出（按高度平方）, flare 脚撇, taper 往上收,
+//   cap 圆头高/r, ledges:[[t, 收进]] 腰坎, cuts 斧劈斜面几刀（cf+cr 削面离轴几成，cmin 最深削到几成）, side 柱身石包几个, lumps 圆头小包几个,
+//   bulge 腰身一鼓一收, sub 旁边挤几根小柱, rough 石面起伏（米）}。
+// 也可以是一团椭球 { ell:[cx, cy, cz, rx, ry, rz] }（二姑峰的“头”“肩”）。各柱按 kU 平滑并起来，交接处留一道竖缝。
+export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
+  const C = [];
+  cols.forEach((c0, i) => {
+    const r = rand(seed * 31 + i * 7 + 3);
+    if (c0.ell) { C.push(c0); return; }
+    const mk = (c, sd) => {
+      const o = { flare: 0.3, taper: 0.14, cap: 0.6, asp: 1.3, ry: r() * 6.28, k: 3 + Math.floor(r() * 3), a: 0.04 + r() * 0.04, ph: r() * 6.28,
+        bulge: 0.07, bph: r() * 6.28, tw: (r() - 0.5) * 1.4, ledges: [], lean: [0, 0], cuts: 3, s: sd, ...c };
+      o.H = o.top - o.y0; o.rough ??= Math.min(1.4, o.r * 0.17);
+      o.cs = Math.cos(o.ry); o.sn = Math.sin(o.ry); o.ax = o.r * Math.sqrt(o.asp); o.az = o.r / Math.sqrt(o.asp);
+      // 斧劈：柱身一侧削平一面，削面在某个高度斜斜地往里退一截（一道斜坎），上头那段整面缩进去；削面跟着柱轴和收分走
+      o.P = []; for (let k = 0; k < o.cuts; k++) o.P.push([r() * 6.28, (o.cf ?? 0.8) + r() * (o.cr ?? 0.14), 0.25 + r() * 0.6, 0.6 + r() * 0.5, Math.min(2.2, o.r * (0.12 + r() * 0.1))]); // [方向, 削面离轴/半宽, 斜坎高度 t, 斜率, 斜坎半高（米）]：退进去 2×斜率×半高
+      { const a = r() * 6.28, sl = (o.tilt ?? 0.3) * (0.8 + r() * 0.5); o.T = [Math.cos(a) * sl, Math.sin(a) * sl]; } // 顶面歪着：圆头上削一刀斜面
+      o.SL = []; for (let k = 0; k < (o.side ?? 0); k++) { const a = r() * 6.28, tt = 0.12 + r() * 0.72; o.SL.push([a, tt, o.r * (0.3 + r() * 0.2) * (1 - o.taper * tt), 1.4 + r() * 0.8]); } // 柱身上鼓出的石包（原画石柱的轮廓一鼓一收，不是直筒）
+      o.L = []; for (let k = 0; k < (o.lumps ?? 0); k++) { const a = r() * 6.28, f = 0.35 + r() * 0.35; o.L.push([a, f, o.r * (0.3 + r() * 0.2) * (1 - o.taper), r()]); } // 圆头边上鼓起的几个小包（顶上高低不平，像花瓣）
+      return o;
+    };
+    const m = mk(c0, c0.s ?? seed * 13 + i * 5); C.push(m);
+    for (let k = 0; k < (c0.sub ?? 0); k++) { // 旁边挤着的小柱：矮一截、细一些、略往外倾
+      const a = m.ry + (k + 0.3 + r() * 0.4) * 6.28 / c0.sub, d = m.r * (0.55 + r() * 0.25), h = m.H * (0.55 + r() * 0.3);
+      C.push(mk({ x: m.x + Math.cos(a) * d, z: m.z + Math.sin(a) * d, y0: m.y0, top: m.y0 + h, r: m.r * (0.42 + r() * 0.18), lean: [m.lean[0] + Math.cos(a) * 0.03, m.lean[1] + Math.sin(a) * 0.03],
+        ledges: r() < 0.5 ? [[0.4 + r() * 0.3, 0.08]] : [], cap: 0.5 + r() * 0.3, kU: 0.7, flare: 0.2, lumps: r() < 0.5 ? 1 : 0, head: r() < 0.4 ? 0.08 : 0, side: 1 + Math.floor(r() * 2) }, m.s * 7 + k + 1));
+    }
+  });
+  const sm = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  const one = (c, x, y, z) => {
+    if (c.ell) { const [cx, cy, cz, rx, ry, rz] = c.ell; return (Math.hypot((x - cx) / rx, (y - cy) / ry, (z - cz) / rz) - 1) * Math.min(rx, ry, rz); }
+    { const far = Math.hypot(x - c.x, z - c.z) - c.ax * (1 + c.flare) * (1.15 + c.a + c.bulge + (c.head || 0)) - Math.hypot(...c.lean) * c.H - 1.5; if (far > 3) return far; } // 离柱远的格点不细算（省时）
+    if (y > c.top + 3) return y - c.top;
+    const capH = c.r * c.cap, yc = c.top - capH, t = Math.min(1, Math.max(0, (Math.min(y, yc) - c.y0) / c.H));
+    const ox = c.x + c.lean[0] * t * t * c.H, oz = c.z + c.lean[1] * t * t * c.H;
+    const dx = x - ox, dz = z - oz, lx = dx * c.cs + dz * c.sn, lz = -dx * c.sn + dz * c.cs;
+    let k = (1 + c.flare * Math.pow(1 - t, 3)) * (1 - c.taper * t) * (1 + c.bulge * Math.sin(t * 6.5 + c.bph));
+    for (const [lt, li] of c.ledges) k *= 1 - li * smooth(lt - 0.015, lt + 0.015, t) + li * 0.6 * smooth(lt - 0.09, lt - 0.02, t) * (1 - smooth(lt - 0.02, lt, t)); // 坎下先鼓出一点再收进去
+    if (c.head) k *= 1 + c.head * smooth(0.55, 0.85, t); // 头比腰宽一点
+    k *= 1 + c.a * Math.cos(c.k * Math.atan2(lz, lx) + c.ph + t * c.tw);
+    const ax = c.ax * k, az = c.az * k, u = Math.abs(lx) / ax, v = Math.abs(lz) / az, q = Math.cbrt(u * u * u + v * v * v); // 截面：圆角方块
+    const m = Math.min(ax, az);
+    let d = y < yc ? (q - 1) * m : (Math.hypot(q, (y - yc) / capH) - 1) * Math.min(m, capH); // 顶上收成圆头
+    for (const [a, f, tt, sl, L] of c.P) { // 斧劈削面
+      const sd = Math.cos(a) * dx + Math.sin(a) * dz, h = L;
+      d = Math.max(d, (sd - Math.max(m * (c.cmin ?? 0), m * f - sl * Math.min(h, Math.max(-h, y - c.y0 - c.H * tt)))) * 0.8); // cmin：削面最深削到截面的几成（细柱头不被几刀削成笔尖）
+    }
+    d = Math.max(d, (y - (c.top - capH * (c.tcut ?? 0.3)) + c.T[0] * dx + c.T[1] * dz) * 0.85); // 顶面
+    for (const [a, tt, lr, st] of c.SL) {
+      const ly = (y - c.y0 - c.H * tt) / st; if (Math.abs(ly) > lr * 1.6) continue;
+      d = sm(d, Math.hypot(x - ox - Math.cos(a) * m * 0.8, ly, z - oz - Math.sin(a) * m * 0.8) - lr, lr * 0.5);
+    }
+    if (y > yc - c.r) for (const [a, f, lr, q] of c.L) { // 圆头边上的小包
+      const lx2 = x - ox - Math.cos(a) * m * f, lz2 = z - oz - Math.sin(a) * m * f, ly = y - (yc + capH * (0.1 + q * 0.4));
+      d = sm(d, (Math.hypot(lx2, ly * 0.8, lz2) - lr) * 0.9, lr * 0.6);
+    }
+    if (Math.abs(d) < 2.5 && c.rough > 0) d += c.rough * ((vn3(x * 0.2, y * 0.05, z * 0.2, c.s) - 0.5) * 1.3 + (vn3(x * 0.55, y * 0.14, z * 0.55, c.s + 1) - 0.5) * 0.6); // 顺柱身竖拉长的起伏（竖皴的底子）
+    return d;
+  };
+  return (x, y, z) => { let d = 1e9; for (const c of C) { const e = one(c, x, y, z); d = d === 1e9 ? e : sm(d, e, c.kU ?? kU); } return d; };
+}

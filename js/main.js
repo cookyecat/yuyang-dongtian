@@ -4,7 +4,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PATH, PATH_V29, ZONES, STAGES, PEOPLE, ACTIONS } from './data.js';
 import { MOYA, CAVE, caveLocal, inCave, buildTerrainGeometry, buildTerrainPatch, terrainHeight, surfaceTop, groundHeight, waterLevel, pathAt, slopeAt, blocked, smooth, rand, fbm,
-  POND, POOL, STREAM, STREAM2, PADS, COLLIDERS, addSurface, WORLD, distToStream, pondShape, LOBED, FORE, foreMound, MASSIF, QN_STAIRS, massifAt, distToLine, LAYOUT_V21, DGL, daguanWallTop, CH2, PIAO, PANYU, CHAORAN, STAIRS2, MASSIF2, rocks2At, withOldPath, useOldPath, enterV33, exitV33, S56, pathOn, pathV33At, gorge6,
+  POND, POOL, STREAM, STREAM2, PADS, COLLIDERS, addSurface, WORLD, distToStream, pondShape, LOBED, FORE, foreMound, MASSIF, QN_STAIRS, massifAt, distToLine, LAYOUT_V21, DGL, daguanWallTop, CH2, PIAO, PANYU, CHAORAN, STAIRS2, MASSIF2, rocks2At, useOldPath, enterV33, exitV33, S56, pathOn, pathV33At, gorge6,
   CH3, ZEN3, ZEN3B, GY3, POLE3, MOYA3, POOL3, GROTTO3, LONGQIU3, PADS_NOW, POOLW, WFP, pondDist, CHUPING, back8,
   CH4, XI4, PEAK4, SIYANG4, QD4, STREAM4, gorgeAt4, FOLD, southCrests } from './world.js';
 import { PAL, loadTex, terrainMaterial, rockMaterial, cliffMaterial, foliageMaterial, flatMaterial,
@@ -13,7 +13,7 @@ import { Kit, COL, buildYuguangGe, YUGUANG, buildHexPavilion, buildHall, buildAr
   spireGeometry, boulderGeometry, rockGeometry, buildCliff, treeVariant, cloudInstances, buildStairs } from './props.js';
 import { Figure } from './figures.js';
 import { BAKE, initBake, bakedFn, bakeOutput, bakedList, bakeList } from './bake.js';
-import { sdfArrays, vn3 } from './rockgen.js';
+import { sdfArrays, vn3, pillarSdf } from './rockgen.js';
 import { Crane } from './crane.js';
 import { buildYuguangGeHD, buildHexPavilionHD, buildHallHD, buildRetreatHD, buildBareTree } from './buildings.js';
 import { statueMaterial, buildGuanyinStatue, loadGuanyinHead, buildGuanyinCanopy, buildBannerPole, buildBanner, buildMoyaCliff } from './guanyin.js';
@@ -103,6 +103,70 @@ function startRockWorker(list) {
 }
 const ROCKWAIT = { cancel: null };
 const ROCKS_READY = startRockWorker(bakedList(MOBILE ? 'rocks-m' : 'rocks-d')); // 手机、电脑用的石头精度不同，各记一份
+// v63 石柱（二姑峰、芙蓉城，见「叠山石」里 PILS 那段）：柱形在这里先定好，距离场取面交给第二个后台线程（index.html 开头建的 __pilWorker），
+// 主线程同时去铺地形、盖房子；合并岩石（pan7Mesh）前再等它。Worker 起不来、超时就现场算，结果一样
+function pillarSpecs() {
+  const S = [], PT = 0.585; // 石柱的色（art.js pl）
+  const lowG = (x, z, R) => { let y = terrainHeight(x, z); for (let a = 0; a < 6.28; a += 0.7) y = Math.min(y, terrainHeight(x + Math.cos(a) * R, z + Math.sin(a) * R)); return y; };
+  // 一簇：cols 里 y0 不写就按柱脚四周最低处往下埋 2 米；cell 网格边长（米）；B 取面的盒子
+  const group = (cols, seed, cell, o = {}, tone = PT) => {
+    for (const c of cols) if (!c.ell && c.y0 === undefined) c.y0 = lowG(c.x, c.z, c.r * 1.3) - 2;
+    const P = cols.filter((c) => !c.ell), lx = (c) => Math.abs(c.lean?.[0] ?? 0) * (c.top - c.y0), lz = (c) => Math.abs(c.lean?.[1] ?? 0) * (c.top - c.y0);
+    let x0 = Math.min(...P.map((c) => c.x - c.r * 2 - lx(c))) - 1, x1 = Math.max(...P.map((c) => c.x + c.r * 2 + lx(c))) + 1;
+    let z0 = Math.min(...P.map((c) => c.z - c.r * 2 - lz(c))) - 1, z1 = Math.max(...P.map((c) => c.z + c.r * 2 + lz(c))) + 1;
+    for (const c of cols) if (c.ell) { const [cx, , cz, rx, , rz] = c.ell; x0 = Math.min(x0, cx - rx - 1); x1 = Math.max(x1, cx + rx + 1); z0 = Math.min(z0, cz - rz - 1); z1 = Math.max(z1, cz + rz + 1); }
+    const y0 = Math.min(...P.map((c) => c.y0)), y1 = Math.max(...cols.map((c) => (c.ell ? c.ell[1] + c.ell[4] : c.top))) + 1;
+    S.push({ cols, seed, cell, o, tone, B: [x0, x1, y0, y1, z0, z1] });
+  };
+  const C1 = MOBILE ? 1.6 : 1.2;
+  // —— 二姑峰（亭左后，原画左上）：两块宽厚的石柱并立，宽面朝画境镜头；高的在右，矮的在左，顶都微微往左歪，矮的那块头往左勾、肩往左落进云里 ——
+  group([
+    { x: -189.6, z: -41.2, r: 2.7, asp: 1.7, ry: -0.49, top: 40, lean: [-0.035, 0.01], cap: 0.9, tcut: 0.08, tilt: 0.15, flare: 0.45, taper: 0.12, ledges: [[0.42, 0.08]], rough: 0.4, cuts: 2, lumps: 1, pines: [[0.6, 0.4, 0.75]] },
+    { x: -195.2, z: -37.8, r: 2.4, asp: 1.5, ry: -0.49, top: 36.2, lean: [-0.09, 0.01], cap: 1.0, tcut: 0.06, tilt: 0.15, flare: 0.6, taper: 0.1, head: 0.1, ledges: [[0.55, 0.07]], rough: 0.36, cuts: 2 },
+    { ell: [-198, 30.4, -36.9, 3.2, 2.8, 2.5] }, // 矮的那块的肩，往左落进云里
+  ], 6301, MOBILE ? 0.42 : 0.3, { kU: 1.1 });
+  // —— 芙蓉城：照原画是一整座石山——下面一整块下宽上收的山身，上面几瓣宽厚的石峰挤成一朵合着的芙蓉：中间一瓣最高（顶 110 米），
+  // 四面几瓣矮些、往外微张，高低一圈圈落下来；每瓣分层往里收（层沿是坎），顶是歪着的圆头，瓣与瓣之间留竖缝。山脚埋在亭后的云谷里（谷底约 38 米） ——
+  const F = (o) => ({ taper: 0.26, flare: 0.5, bulge: 0.035, lumps: 2, tilt: 0.25, side: 3, cuts: 5, cf: 0.74, cr: 0.16, cmin: 0.72, cap: 0.6, ...o });
+  const LC = [-171, -70], pet = (deg, d, o) => { const a = deg * Math.PI / 180, lo = o.lo ?? 0.05; return F({ x: LC[0] + Math.cos(a) * d, z: LC[1] + Math.sin(a) * d, lean: [Math.cos(a) * lo, Math.sin(a) * lo], ry: a, ...o }); };
+  group([
+    F({ x: LC[0] + 1, z: LC[1] - 1, r: 12, asp: 1.3, ry: 0.3, top: 76, taper: 0.3, flare: 0.3, cap: 0.45, ledges: [[0.45, 0.1]], side: 6, lumps: 0, pines: [[9, 5, 1.2], [-10, -3, 1.1], [2, -11, 1.0], [-6, 9, 1.0]] }), // 山身
+    F({ x: LC[0], z: LC[1], r: 8.5, asp: 1.25, top: 110, ledges: [[0.55, 0.12], [0.78, 0.08]], side: 4, pines: [[-1.5, 1, 1.6], [1.5, -1, 1.3]] }), // 主峰
+    pet(25, 10, { r: 6.8, asp: 1.4, top: 93, ledges: [[0.6, 0.12]], pines: [[0, 0, 1.3]] }), // 东南，朝亭
+    pet(145, 10.5, { r: 7, asp: 1.4, top: 89, ledges: [[0.62, 0.1]], pines: [[0.5, 0, 1.3]] }), // 西南
+    pet(-95, 10, { r: 7, asp: 1.3, top: 86 }), // 北
+    pet(-35, 11, { r: 6, asp: 1.3, top: 82, lo: 0.07, pines: [[0, 0, 1.1]] }), // 东北
+    pet(-150, 11, { r: 6, asp: 1.3, top: 79, lo: 0.07 }), // 西北
+    pet(85, 10, { r: 5.5, top: 80, lo: 0.07, pines: [[0, 0, 1.0]] }), // 正南的矮瓣
+  ], 6302, C1, { kU: 2.2 });
+  // —— 四面几座小些的青峰，和芙蓉城隔着云，都比芙蓉城矮一截，收分也大些，像一座座小山头 ——
+  const G = (o) => F({ taper: 0.42, flare: 0.6, ...o });
+  group([G({ x: -149, z: -52, r: 7, asp: 1.4, top: 80, lean: [0.04, 0.03], ledges: [[0.45, 0.12]], sub: 1, pines: [[0, 0, 1.2]] })], 6303, C1, {}, 0.59);
+  group([G({ x: -183, z: -98, r: 7.5, asp: 1.5, top: 82, lean: [-0.02, -0.04], ledges: [[0.45, 0.12]], sub: 1, pines: [[0, 0, 1.3]] })], 6305, C1, {}, 0.59);
+  group([G({ x: -145, z: -82, r: 6.2, asp: 1.3, top: 76, lean: [0.05, -0.02], ledges: [[0.5, 0.12]], pines: [[0, 0, 1.1]] })], 6306, C1);
+  group([G({ x: -163, z: -47, r: 5.2, asp: 1.3, top: 64, lean: [0.02, 0.04], ledges: [[0.5, 0.12]] })], 6307, C1);
+  // —— 西边岭上云海里的青峰（原来六根细柱）：岭上本来就高，峰只露出一截 ——
+  group([G({ x: -200, z: -56, r: 6, asp: 1.3, top: 74, lean: [-0.03, 0.02], ledges: [[0.5, 0.12]], pines: [[0, 0, 1.2]] })], 6308, C1);
+  group([
+    G({ x: -200, z: -72, r: 7, asp: 1.4, top: 82, lean: [-0.02, 0], ledges: [[0.45, 0.12]], sub: 1, pines: [[0.5, -0.5, 1.3]] }),
+    G({ x: -204, z: -85, r: 6, top: 76, lean: [-0.04, -0.03], ledges: [[0.5, 0.12]] }),
+  ], 6309, C1, { kU: 2 });
+  return S;
+}
+const pilArrays = ({ cols, seed, cell, o, tone, B }) => sdfArrays(pillarSdf(cols, seed, o), B, cell, { hy: [B[2] + 2, B[3] - 1], tone, occ: Math.max(0.5, cell * 1.2) });
+function startPilWorker(specs) {
+  const got = [], W = { got, cancel: null };
+  W.ready = new Promise((done) => {
+    let w; const end = () => { try { w && w.terminate(); } catch (e) {} done(); };
+    if (typeof Worker === 'undefined') return done();
+    try { w = window.__pilWorker || new Worker(new URL('./rockworker.js', import.meta.url), { type: 'module' }); } catch (e) { return done(); }
+    w.onmessage = (e) => { if (e.data.pil < 0) return end(); got[e.data.pil] = e.data.A; };
+    w.onerror = end; w.postMessage({ pil: specs });
+    W.cancel = end;
+  });
+  return W;
+}
+const PILS = pillarSpecs(), PILW = startPilWorker(PILS);
 const terrain = new THREE.Mesh(buildTerrainGeometry(THREE), terrainMaterial(tex.slope, tex.rock, LOBED));
 const OLDX0 = -356; // v47 地图往左加长到 −428，随手撒的石、树、草、远云仍按原来的 −356 取随机数（序列不变，别处一棵不动）
 const TGP = terrain.geometry.attributes.position.array, TNX = Math.round((WORLD.x1 - WORLD.x0) / WORLD.step) + 1, TNZ = TGP.length / 3 / TNX;
@@ -371,9 +435,10 @@ enterV33();
   placeBlock(spires, H, -142, -48, 6, 4, 9, 0.15, 77, { taper: 0.95, slant: 0.05 }); circleCol(-142, -48, 4.6); // v30 按原画右上角的位置
 }
 // 芙蓉城群峰 + 雙仙石 + 天成碑 + 云海中的青峰
-// v28：亭后压成云谷，柱脚跟着落到谷底，柱身加长同样的高度，柱顶（和柱腰上的云带）不动
-const keepTop = (x, z, R, H, seed, o) => { LAYOUT_V21.on = true; const y1 = withOldPath(() => terrainHeight(x, z)) - 1.5; LAYOUT_V21.on = false; let y0 = terrainHeight(x, z) - 1.5; for (let a = 0; a < 6.28; a += 0.8) y0 = Math.min(y0, terrainHeight(x + Math.cos(a) * R, z + Math.sin(a) * R) - 1.5); spire(x, z, R, H + Math.max(0, y1 - y0), seed, { ...o, y0: Math.min(y0, y1) }); };
-for (let i = 0; i < 9; i++) { const r = rand(60 + i); keepTop(-150 - r() * 50, -48 - r() * 40, (4 + r() * 5) * 0.68, 30 + r() * 30, 60 + i, { lean: (r() - 0.5) * 0.3, top: 0.25, bulge: 0.32 }); } // 原画芙蓉城是一簇细高的石柱，v28 收细
+// v63 芙蓉城不再是九根尖顶细柱（远看像一把竹笋，Yang），改成距离场雕的一座分瓣石山（柱形见 pillarSpecs()）。
+// 这里只按原来九根柱的位置先占着碰撞：超然亭四周的碎石按碰撞避让，这样一块不动；人物点好之前再换成新柱的碰撞
+const OLDPIL = [];
+for (let i = 0; i < 9; i++) { const r = rand(60 + i), x = -150 - r() * 50, z = -48 - r() * 40, R = (4 + r() * 5) * 0.68; circleCol(x, z, R * 0.85); OLDPIL.push(COLLIDERS[COLLIDERS.length - 1]); }
 // 雙仙石（1263 左下）：两块像人一样立着的石头，有头有肩，一高一矮相对
 for (const [x, z, h, ry, sd] of [[-184.4, -8.4, 3.6, 0.5, 70], [-182.3, -8, 3.9, -0.4, 71]]) { const g = stoneFigureGeometry(sd, h); g.applyMatrix4(new THREE.Matrix4().makeRotationY(ry).setPosition(x, terrainHeight(x, z) - 0.3, z)); spires.push(g); circleCol(x, z, 0.8); }
 function lowAt(x, z, R) { let y = terrainHeight(x, z); for (let a = 0; a < 6.28; a += 0.9) y = Math.min(y, terrainHeight(x + Math.cos(a) * R * 0.8, z + Math.sin(a) * R * 0.8)); return y; }
@@ -521,9 +586,28 @@ const PAN7 = [];
     [-86, -9, 1.8, 7039], [-89, -9.2, 2.2, 7040], [-88, -1.2, 1.4, 7041], [-90.3, -1.8, 0.9, 7042]])
     big(x, z, w, w * 0.8, 0, { craggy: true, res: MOBILE ? 16 : 22, tone: 0.45, ry: x * 0.7, seed: s, h: w * 0.95 + 1, col: w > 0.8 ? w * 0.85 : 0 });
 }
-// 二姑峰：亭左后方一根高高的石青柱（原画左上，脚藏在左边那片石山后面）
-{ const x = -190, z = -38, g0 = terrainHeight(x, z); spire(x, z, 3.2, 38.5 - g0, 72, { top: 0.32, bulge: 0.12, lean: 0.06, minGround: true }); }
-for (let i = 0; i < 6; i++) { const r = rand(80 + i); keepTop(-195 - r() * 10, -40 - r() * 50, 3 + r() * 3, 18 + r() * 18, 80 + i, {}); }
+// v63 二姑峰、芙蓉城、云海里的青峰重雕（Yang：二姑峰一带是几根竹笋似的尖柱，很怪）。
+// 照原画 1263：二姑峰是亭左后两块宽厚的石青巨柱，一高一矮并立，矮的在左、头微微偏向高的，圆头，脚埋在云里；
+// 芙蓉城是亭后一整座石山，几瓣圆头石峰挤在一起。都改成距离场雕的石柱（rockgen.js pillarSdf）：圆头、竖棱竖沟、斧劈削面、脚下外撇、腰上有坎，
+// 几根并成一簇，交接处留竖缝。芙蓉城收矮加宽，中间一瓣最高、四面一圈圈落下，像一朵合着的芙蓉，腰下缠云（四面小青峰同样收矮）。
+// 原来的尖柱只占着碰撞（随机数、碎石不动），载完换成新柱的碰撞（OLDPIL → PILCOL）
+for (const [x, z, R] of [[-190, -38, 3.2]]) { circleCol(x, z, R * 0.85); OLDPIL.push(COLLIDERS[COLLIDERS.length - 1]); }
+for (let i = 0; i < 6; i++) { const r = rand(80 + i), x = -195 - r() * 10, z = -40 - r() * 50, R = 3 + r() * 3; circleCol(x, z, R * 0.85); OLDPIL.push(COLLIDERS[COLLIDERS.length - 1]); }
+const PILCOL = [], PILTOPS = [], PILSDF = [], PILG = [];
+for (const S of PILS) { // 柱形在 pillarSpecs()，取面在后台线程；这里只留距离场（找柱顶小松、清掉柱里的树）、碰撞，网格先占位
+  const { cols, seed, o, B } = S, sdf = pillarSdf(cols, seed, o), g = new THREE.BufferGeometry();
+  PAN7.push(g); PILG.push(g); PILSDF.push({ sdf, box: [B[0], B[1], B[4], B[5]] });
+  for (const c of cols) {
+    if (c.ell) continue;
+    PILCOL.push([c.x, c.z, c.r * 0.95]);
+    // 柱顶点一两棵小松（原画石头顶上一撮墨绿）：从柱顶往下找石面
+    if (c.pines) for (const [dx, dz, s] of c.pines) {
+      const x = c.x + (c.lean?.[0] ?? 0) * (c.top - c.y0) + dx, z = c.z + (c.lean?.[1] ?? 0) * (c.top - c.y0) + dz;
+      if (sdf(x, c.top + 1, z) < 0) continue; // 上头压着别的峰（山身肩上那几棵）
+      for (let y = c.top + 1; y > c.top - c.r * 2; y -= 0.1) if (sdf(x, y, z) < 0) { PILTOPS.push([x, z, s, y - 0.25]); break; }
+    }
+  }
+}
 // 觀音岩（v39 起是 world.js LOBED3 里的一座青绿圆山，不再立石柱）
 // 觀音岩：白衣观音石像，红柱尖顶龛罩着，右下方立幡杆挂黄幡（IMG_1262）
 const GY = { x: GY3.x, z: GY3.z, ry: GY3.ry }; // v39 按原画挪到禪窩左后方的坡上
@@ -915,6 +999,12 @@ let peakTop4 = () => null, domeTop4 = () => null;
 const rockIMs = [];
 const spireMesh = new THREE.Mesh(mergeGeometries(spires), rockMat); scene.add(spireMesh);
 const grey6Mesh = GREY6.length ? new THREE.Mesh(mergeGeometries(GREY6), rockMaterial(tex.rock, tex.cliff, { grey: true })) : null; if (grey6Mesh) scene.add(grey6Mesh); // v34 琪樹峡灰白大方石
+{ // v63 等后台线程雕好的石柱（最多 6 秒），没送回来的现场算
+  const t = performance.now(); await Promise.race([PILW.ready, new Promise((r) => setTimeout(r, 6000))]); PILW.cancel && PILW.cancel();
+  const w = performance.now() - t; let n = 0;
+  PILS.forEach((S, i) => { const A = PILW.got[i] || (n++, pilArrays(S)); for (const [k, c] of [['position', 3], ['normal', 3], ['aH', 1], ['aM', 1], ['aO', 1]]) PILG[i].setAttribute(k, new THREE.BufferAttribute(A[k], c)); });
+  window.__pilMs = performance.now() - t; console.info(`[pillars] worker ${PILS.length - n}/${PILS.length}, waited ${w.toFixed(0)}ms, total ${window.__pilMs.toFixed(0)}ms`);
+}
 const pan7Mesh = new THREE.Mesh(mergeGeometries(PAN7), rockMaterial(tex.rock, tex.cliff, { paint: true })); scene.add(pan7Mesh); // v36 磐玉隈巨岩
 const blue6Mesh = BLUE6.length ? new THREE.Mesh(mergeGeometries(BLUE6), rockMaterial(tex.rock, tex.cliff, { paint: true })) : null; if (blue6Mesh) scene.add(blue6Mesh); // v35 琪樹峡石青石
 
@@ -1437,6 +1527,12 @@ function cullTrees(force) {
     if (T.tm) { T.tm.count = n; T.tm.instanceMatrix.needsUpdate = true; }
   }
 }
+// v63 新石柱（二姑峰、芙蓉城、西岭青峰）比原来的尖柱宽：落在柱身里的树不种（大小置 0，别的树一棵不动）；柱顶的矮松追加在矮松列表末尾
+{
+  const inPil = (x, z, s) => { const y = surfaceTop(x, z) + 1.5 * s; for (const P of PILSDF) if (x > P.box[0] && x < P.box[1] && z > P.box[2] && z < P.box[3] && P.sdf(x, y, z) < 0.6 * s) return true; return false; };
+  for (const t of Object.keys(TREES)) if (t !== 'redshrub') for (const T of TREES[t]) if (T[2] > 0 && T[6] === undefined && inPil(T[0], T[1], T[2])) T[2] = 0;
+  for (const [x, z, sc, y] of PILTOPS) TREES.dwarfpine.push([x, z, sc, x * 3.1, 1, 0.75, y]);
+}
 FOLD.off = false;
 plantTrees('broad', [11, 12, 13], [tex.clump[0], tex.clump[1], tex.clump[3]]);
 plantTrees('pine', [21, 22, 23], [tex.pine]);
@@ -1548,8 +1644,10 @@ const CLOUD_L = [];
   // v28：亭后云谷里铺一层云海，芙蓉城的柱脚埋在里面
   for (const [x, z, w, dy] of [[-168, -44, 46, 5], [-150, -48, 40, 6], [-184, -44, 42, 5], [-160, -58, 50, 7], [-176, -66, 50, 6], [-146, -66, 44, 7], [-162, -80, 54, 8], [-186, -84, 46, 7], [-142, -86, 42, 8], [-170, -100, 56, 9]]) L.push([x, terrainHeight(x, z) + dy, z, w]);
   // 芙蓉城高山柱腰上的两道云（和后处理里柱面上的云带同高）：成团的大云，柱与柱之间也填满（Yang：云带再宽些、成团）
-  for (const [x, y, z, w] of [[-156, 100, -55, 50], [-179, 98, -63, 58], [-201, 101, -75, 48], [-143, 96, -49, 38], [-213, 97, -62, 38],
-    [-166, 121, -68, 46], [-191, 119, -80, 42], [-150, 124, -62, 32]]) L.push([x, y, z, w]);
+  // v63 石柱收矮（顶 64~110 米）：两道云挪到峰腰和峰脚（70、57 米上下），收窄成薄薄的云带，放在峰与峰之间的空当里，
+  // 峰头都露在云上（原来在 100、122 米会把新峰头罩白；云团太厚、正罩着峰身时，峰身会整段发白，像白柱子）
+  for (const [x, y, z, w] of [[-158, 71, -55, 32], [-187, 69, -67, 32], [-196, 66, -80, 28], [-139, 68, -67, 30], [-212, 70, -63, 28],
+    [-171, 56, -50, 40], [-193, 57, -93, 34], [-155, 59, -90, 32]]) L.push([x, y, z, w]);
   // v47 水犀洞到四陽洞之间：青山后面赭坡腰上一带云（云在山上，不压游线）
   for (const [x, z, w, dy] of [[-346, -44, 26, 4], [-332, -50, 24, 5], [-360, -48, 24, 5]]) L.push([x, terrainHeight(x, z) + dy, z, w]);
   // v49 卷尾：游线南边云谷里一层低云；后山赭坡腰上再添几道云带（原画 1260 左上云带横穿松林，1258 左上一片空濛）
@@ -1562,6 +1660,10 @@ const CLOUD_L = [];
   L.forEach((c, i) => { c[4] = i * 3.7; });
   CLOUD_L.push(...L.filter((c) => !c[5]).map((c) => c.slice(0, 5))); // v36：磐玉隈右边那道接缝云撤掉（原画大石板后面是满坡的松林，直到画顶）
 }
+
+// v63 碰撞换成新石柱的（原来尖柱的碰撞只为让载入时的碎石、树照旧摆）
+for (const c of OLDPIL) COLLIDERS.splice(COLLIDERS.indexOf(c), 1);
+for (const [x, z, r] of PILCOL) circleCol(x, z, r);
 
 // ---------- 人物 ----------
 await step('点人物');
