@@ -245,6 +245,7 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
   cols.forEach((c0, i) => {
     const r = rand(seed * 31 + i * 7 + 3);
     if (c0.ell) { C.push(c0); return; }
+    if (c0.loft) { C.push(mkLoft(c0, seed * 13 + i * 5)); return; }
     const mk = (c, sd) => {
       const o = { flare: 0.3, taper: 0.14, cap: 0.6, asp: 1.3, ry: r() * 6.28, k: 3 + Math.floor(r() * 3), a: 0.04 + r() * 0.04, ph: r() * 6.28,
         bulge: 0.07, bph: r() * 6.28, tw: (r() - 0.5) * 1.4, ledges: [], lean: [0, 0], cuts: 3, s: sd, ...c };
@@ -271,6 +272,7 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
   const hy2 = (a, b) => Math.sqrt(a * a + b * b), hy3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c); // Math.hypot 在热路径上很慢
   const one = (c, x, y, z) => {
     if (c.ell) { const [cx, cy, cz, rx, ry, rz] = c.ell; return (hy3((x - cx) / rx, (y - cy) / ry, (z - cz) / rz) - 1) * Math.min(rx, ry, rz); }
+    if (c.lo) return oneLoft(c, x, y, z);
     { const ex = x - c.x, ez = z - c.z, far = Math.sqrt(ex * ex + ez * ez) - c.RX - c.LL * c.H - 1.5; if (far > 3) return far; } // 离柱远的格点不细算（省时）
     if (y > c.top + 3) return y - c.top;
     const capH = c.r * c.cap, yc = c.top - capH, t = Math.min(1, Math.max(0, (Math.min(y, yc) - c.y0) / c.H));
@@ -304,21 +306,81 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
     if (c.fine && Math.abs(d) < 1.5) d += c.fine * (vn3(x * 1.2, y * 0.3, z * 1.2, c.s + 2) - 0.5); // v64 细的竖棱（网格密了才看得出）
     return d;
   };
+  // v65 放样的峰（c.loft）：照原画轮廓逐行放样。原画上一行（同一高度）峰的左右沿 sL、sR 是对照镜头横向的米数，
+  // 截面是以左右沿为宽、宽×kd 为厚的超椭圆（n 越大越方），所以从对照镜头看过去，峰的外轮廓和原画那一块重合；从侧面看是浑圆的一座峰。
+  // 身上再刻：竖裂缝 G [截面方向, 起裂高度 t, 深（截面几成）, 缝口半宽]、石包 Lp [方向, 高度 t, 半径]、横坎 Ld [高度 t, 半高, 深]、竖拉长的起伏 rough 和细竖棱 fine
+  function mkLoft(c, sd) {
+    const L = c.loft, o = { lo: 1, s: sd, ...c, ...L };
+    o.N = L.L.length; o.ytop = L.y0 + (o.N - 1) * L.dy; o.yv ??= L.y0; o.H = o.ytop - o.yv;
+    o.kd ??= 0.8; o.n ??= 2.4; o.bmin ??= 1.5; o.bmax ??= 1e9; o.dc ??= 0; o.dl ??= 0; o.fr ??= 0; o.sk ??= 0; o.rough ??= 0.4; // sk：看得见的最下一行以下，截面每往下 1 米往后退几米（脚埋进后面的坡里，不在坡前露出一截） // fr：截面往后挪几成厚，前脸贴着放样面（绿坡这种又宽又厚的，前脸往镜头鼓出来轮廓就变大了）
+    o.G ??= []; o.Lp ??= []; o.Ld ??= [];
+    // 外包盒（世界 xz）：下界只用来跳过远处的峰
+    let s0 = 1e9, s1 = -1e9, bm = 0;
+    for (let i = 0; i < o.N; i++) { s0 = Math.min(s0, L.L[i]); s1 = Math.max(s1, L.R[i]); bm = Math.max(bm, Math.min(o.bmax, Math.max(o.bmin, (L.R[i] - L.L[i]) / 2 * o.kd))); }
+    const dcA = o.dc + Math.min(0, o.dl * (o.ytop - L.y0)), dcB = o.dc + Math.max(0, o.dl * (o.ytop - L.y0)) + o.fr * bm + o.sk * Math.max(0, o.yv - L.y0);
+    const P = [[s0, dcA - bm], [s1, dcA - bm], [s0, dcB + bm], [s1, dcB + bm]].map(([a, b]) => [L.O[0] + a * L.r[0] + b * L.f[0], L.O[1] + a * L.r[1] + b * L.f[1]]);
+    o.bx = [Math.min(...P.map((p) => p[0])), Math.max(...P.map((p) => p[0])), Math.min(...P.map((p) => p[1])), Math.max(...P.map((p) => p[1]))];
+    o.e = 1 / o.n;
+    // 石包的心（按那一行的左右沿、厚度放到石面上）
+    o.lpm = Math.max(0, ...o.Lp.map((l) => l[2])); // 石包最大半径：外包盒、下界都要让出这么多（不然石包被盒子切平）
+    o.LP = o.Lp.map(([a, t, lr, ys = 0.85]) => { const y = o.yv + t * o.H, w = rowAt(o, y), b = Math.min(o.bmax, Math.max(o.bmin, w.a * o.kd)), dc = o.dc + o.dl * (y - L.y0);
+      const la = w.cx + Math.cos(a) * w.a * 0.82, de = dc + o.fr * b + Math.sin(a) * b * 0.82; return [L.O[0] + la * L.r[0] + de * L.f[0], y, L.O[1] + la * L.r[1] + de * L.f[1], lr, ys]; }); // ys：竖向压扁（>1 扁，原画一层层荷瓣似的圆包）
+    return o;
+  }
+  function rowAt(c, y) {
+    let fi = (y - c.loft.y0) / c.loft.dy; fi = fi < 0 ? 0 : fi > c.N - 1 ? c.N - 1 : fi;
+    const i = Math.min(c.N - 2, Math.floor(fi)), t = fi - i, Lr = c.loft.L, Rr = c.loft.R;
+    const sL = Lr[i] + (Lr[i + 1] - Lr[i]) * t, sR = Rr[i] + (Rr[i + 1] - Rr[i]) * t;
+    return { a: Math.max(0.05, (sR - sL) / 2), cx: (sL + sR) / 2 };
+  }
+  function oneLoft(c, x, y, z) {
+    if (y > c.ytop + 4) return y - c.ytop;
+    const L = c.loft, ex = x - L.O[0], ez = z - L.O[1], lat = ex * L.r[0] + ez * L.r[1], dep = ex * L.f[0] + ez * L.f[1];
+    const w = rowAt(c, y), a = w.a, b = Math.min(c.bmax, Math.max(c.bmin, a * c.kd));
+    const lx = lat - w.cx, lz = dep - c.dc - c.dl * (y - L.y0) - c.fr * b - (y < c.yv ? c.sk * (c.yv - y) : 0), u = Math.abs(lx) / a, v = Math.abs(lz) / b, m = Math.min(a, b);
+    const q = c.n === 2 ? Math.sqrt(u * u + v * v) : Math.pow(Math.pow(u, c.n) + Math.pow(v, c.n), c.e);
+    let d = Math.max((q - 1) * m, y - c.ytop);
+    if (d > 6 + c.lpm) return d;
+    const t = Math.min(1, Math.max(0, (y - c.yv) / c.H));
+    if (c.G.length) { const X = lx / a * m, Z = lz / b * m;
+      for (const [ga, tS, dp, gw] of c.G) { // 竖裂缝：越往上越深，缝口外宽里窄
+        const al = Math.cos(ga) * X + Math.sin(ga) * Z, pr = -Math.sin(ga) * X + Math.cos(ga) * Z, inner = m * (1 - dp * smooth(tS, tS + 0.18, t));
+        d = Math.max(d, -Math.max(Math.abs(pr) - gw - Math.max(0, al - inner) * 0.45, inner - al) * 0.8);
+      } }
+    for (const [lt, hw, dp] of c.Ld) { // 横坎：外圈一道往里收的槽（原画天成碑上一层层的横纹、峰腰的坎）
+      const yl = c.yv + lt * c.H; if (Math.abs(y - yl) > hw * 2) continue;
+      const fw = lz > 0 ? Math.max(0, 1 - lz / (b * 0.6)) : 1; if (fw <= 0) continue; // v65 只刻在前脸、两侧（背面一圈横槽和背面的褶交在一起，像一张脸）
+      const k = Math.max(0, (q - (1 - dp)) / dp); d += (Math.max(d, -Math.max(Math.abs(y - yl) - hw * k, (1 - dp - q) * m) * 0.7) - d) * fw;
+    }
+    for (const [px, py, pz, lr, ys] of c.LP) { const dx = x - px, dy = (y - py) * ys, dz = z - pz; if (Math.abs(dy) > lr * 2.2) continue; d = smU(d, Math.sqrt(dx * dx + dy * dy + dz * dz) - lr, lr * 0.55); }
+    if (c.fo && Math.abs(d) < c.fo * 2 + 3) { // 绿坡上顺坡的褶和沟（一道道往下拉长的脊、沟，原画坡上的披麻）：大的一层、小的一层
+      const g1 = vn3(x * 0.075, y * 0.022, z * 0.075, c.s + 5), g2 = vn3(x * 0.19, y * 0.05, z * 0.19, c.s + 6);
+      d += c.fo * ((0.5 - Math.abs(g1 - 0.5) * 2) * 0.9 + (0.5 - Math.abs(g2 - 0.5) * 2) * 0.35 + (vn3(x * 0.03, y * 0.03, z * 0.03, c.s + 7) - 0.5) * 1.6);
+    }
+    if (c.bf && lz > 0 && Math.abs(d) < c.bf * 2 + 3) { // v65 背面（对照镜头看不见的那半边）：竖向的褶和沟，从背后、侧后看不是一堵平墙；轮廓在截面左右两头，那里不加
+      const wb = Math.min(1, lz / b), g1 = vn3(x * 0.08, y * 0.013, z * 0.08, c.s + 8), g2 = vn3(x * 0.2, y * 0.035, z * 0.2, c.s + 9); // 竖着拉得很长：一道道冲沟，不成团
+      d += c.bf * wb * ((0.5 - Math.abs(g1 - 0.5) * 2) * 1.0 + (0.5 - Math.abs(g2 - 0.5) * 2) * 0.45 + (vn3(x * 0.035, y * 0.012, z * 0.035, c.s + 10) - 0.5) * 1.0);
+    }
+    if (Math.abs(d) < 2.5 && c.rough > 0) d += c.rough * ((vn3(x * 0.2, y * 0.05, z * 0.2, c.s) - 0.5) * 1.3 + (vn3(x * 0.55, y * 0.14, z * 0.55, c.s + 1) - 0.5) * 0.6);
+    if (c.fine && Math.abs(d) < 1.5) d += c.fine * (vn3(x * 1.2, y * 0.3, z * 1.2, c.s + 2) - 0.5);
+    return d;
+  }
+  function smU(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
   // 并起来：某根柱离这点的下界已经比眼下的 d 还远出一个平滑半径，它就动不了结果，不细算（v64 网格加密后省时）
-  const lb = (c, x, y, z) => { if (c.ell) return -1e9; const ex = x - c.x, ez = z - c.z; return Math.max(Math.sqrt(ex * ex + ez * ez) - c.RX - c.LL * c.H - 2.5 - c.rough - (c.fine || 0), y - c.top - 1.5 - c.rough); };
-  return (x, y, z) => { let d = 1e9; for (const c of C) { const k = c.kU ?? kU; if (d !== 1e9 && lb(c, x, y, z) > d + k) continue; const e = one(c, x, y, z); d = d === 1e9 ? e : sm(d, e, k); } return d; };
+  const lb = (c, x, y, z) => {
+    if (c.ell) return -1e9;
+    if (c.lo) { const B = c.bx, ox = Math.max(B[0] - x, x - B[1], 0), oz = Math.max(B[2] - z, z - B[3], 0); return Math.max(Math.sqrt(ox * ox + oz * oz) * 0.5, y - c.ytop) - 2.5 - c.rough - (c.fine || 0) - (c.fo || 0) * 1.6 - (c.bf || 0) * 1.6 - c.lpm; }
+    const ex = x - c.x, ez = z - c.z; return Math.max(Math.sqrt(ex * ex + ez * ez) - c.RX - c.LL * c.H - 2.5 - c.rough - (c.fine || 0), y - c.top - 1.5 - c.rough);
+  };
+  const f = (x, y, z) => { let d = 1e9; for (const c of C) { const k = c.kU ?? kU; if (d !== 1e9 && lb(c, x, y, z) > d + k) continue; const e = one(c, x, y, z); d = d === 1e9 ? e : sm(d, e, k); } return d; };
+  // v65 石面上一点属于哪一块（取距离最小的那块的色 tn）
+  f.tn = (x, y, z, dflt) => { let best = 1e9, tn = dflt; for (const c of C) { if (c.tn == null) continue; if (lb(c, x, y, z) > best) continue; const e = one(c, x, y, z); if (e < best) { best = e; tn = c.tn; } } return tn; };
+  return f;
 }
 
 // v64 一簇石柱取面（主线程和 rockworker.js 共用）：cols 里每根柱可带 tn（色），格点取离它最近的那根柱的色（柱与柱一瓣瓣颜色不同）
 export function pillarArrays({ cols, seed, cell, o, tone, B, sharp }) {
-  const P = cols.filter((c) => !c.ell);
-  const tf = P.some((c) => c.tn != null) ? (x, y, z) => {
-    let best = 1e9, tn = tone;
-    for (const c of P) {
-      const H = c.top - c.y0, t = Math.min(1, Math.max(0, (y - c.y0) / H)), d = Math.hypot(x - c.x - (c.lean?.[0] ?? 0) * t * t * H, z - c.z - (c.lean?.[1] ?? 0) * t * t * H) / c.r;
-      if (d < best) { best = d; tn = c.tn ?? tone; }
-    }
-    return tn;
-  } : tone;
-  return sdfArrays(pillarSdf(cols, seed, o), B, cell, { hy: [B[2] + 2, B[3] - 1], tone: tf, occ: Math.max(0.5, cell * 1.2), smoothN: !sharp, coarse: sharp ? 3 : 0 });
+  const sdf = pillarSdf(cols, seed, o);
+  const tf = cols.some((c) => c.tn != null) ? (x, y, z) => sdf.tn(x, y, z, tone) : tone; // v65 每块的色取石面所在的那块（原来按离柱轴最近）
+  return sdfArrays(sdf, B, cell, { hy: [B[2] + 2, B[3] - 1], tone: tf, occ: Math.max(0.5, cell * 1.2), smoothN: o?.smoothN ?? !sharp, coarse: sharp ? 3 : 0 }); // v65 绿坡大而缓，法线要抹匀（不然一块块平面）
 }

@@ -452,6 +452,16 @@ export function treeVariant(type, seed) {
     }
     cluster(V(0, 1.35 + r() * 0.4, 0), 1.9 + r() * 0.5);
     hcard(V(0, 1.4, 0), 2.4 + r() * 0.6);
+  } else if (type === 'moss') {
+    // v65 苔点（峰石坎沿、绿脊上一溜溜墨绿的点叶）：只有四五张小叶卡，一处种几千簇也不重（灌丛一株两百多个三角，这里十来个）
+    trunk.add(new THREE.PlaneGeometry(0.02, 0.02), COL.trunk); // 不要干（实例网格还是要一块几何）
+    const W = 0.9 + r() * 0.3;
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI + r() * 0.5, o = V((r() - 0.5) * W * 0.5, 0.55 + r() * 0.3, (r() - 0.5) * W * 0.5);
+      const m = new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler((r() - 0.5) * 0.5, a, (r() - 0.5) * 0.4)).setPosition(o);
+      leaves.push(card(W * (1.1 + r() * 0.4), W * (0.9 + r() * 0.3), m, V(0, 0.7, 0), r()));
+    }
+    hcard(V(0, 0.75, 0), W * 1.6);
   } else if (type === 'dwarfpine') {
     // 矮松（原画流觴嶼、金晶巖下缘）：粗短虬曲的干斜出，几层平伸的松针盘
     const H = 2.2 + r() * 1.2, lean = 0.8 + r() * 1.2, a0 = r() * Math.PI * 2, cx = Math.cos(a0), cz = Math.sin(a0);
