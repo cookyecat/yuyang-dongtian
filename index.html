@@ -202,6 +202,8 @@ body.ready #veil{opacity:0;}
 #aseal{position:fixed;z-index:6;left:max(16px,env(safe-area-inset-left,0px));bottom:calc(16px + env(safe-area-inset-bottom,0px));display:flex;align-items:center;gap:8px;background:none;border:0;padding:0;cursor:pointer;--s:34px;}
 #aseal .yin{transition:transform .2s;}
 #aseal:hover .yin{transform:rotate(-4deg) scale(1.06);}
+body:not(.unveiled) #aseal{opacity:0;pointer-events:none;} /* v65 开场原画底上已有落款和印，揭开之前左下（手机左上）的常驻朱印先不露，免得两方印同时在 */
+#aseal{transition:opacity .9s ease;}
 #aseal em{font-style:normal;font-size:12px;letter-spacing:.08em;color:#f3ead4;background:rgba(21,27,28,.55);padding:3px 8px;border-radius:3px;opacity:0;transform:translateX(-4px);transition:.2s;white-space:nowrap;}
 #aseal:hover em,#aseal:focus-visible em{opacity:1;transform:none;}
 .paper{position:fixed;inset:0;z-index:11;display:grid;place-items:center;background:rgba(21,27,28,.55);padding:16px;}

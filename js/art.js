@@ -593,6 +593,117 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
   });
 }
 
+// ---------- v65 峰石（芙蓉城、雨溜、天成碑、二姑峰等距离场雕的大峰） ----------
+// Yang（v64 之后）：形状、颜色和原画差得多，尤其是颜色。原画 1263 这几座峰的色是很淡的矿物色：石青团是灰里透青（不是深蓝），
+// 芙蓉城两座主峰是暖、冷两种灰绿，山坡是灰黄绿，凹处透赭；明暗很平，只在每块的下沿、块与块相挤处深一层，石面上是淡墨的竖皴。
+// 下面每种色给原画里取的三档（暗 10%、中 50%、亮 90%，项目文件 yuyang-3d/tools/cols1263.json），按受光、遮蔽、噪声在三档间取。
+// aM：.1 石青团 .15 雨溜 .2 天成碑 .3 暖灰绿 .35 冷灰绿 .5 山身绿坡 .6 二姑峰
+// v65 峰石各块的色：[p10, p50, p90]（暗、中、亮三档）。起点是原画 1263 逐块量的色；
+// 渲染出来还要过后期（远处往绢色里淡、整体偏暖），所以按对照镜头渲染、逐块量、和原画比，反推回来调过几轮（工具见 PR 说明）
+export const PEAK_TONES = { // 按正面对照机位逐块对色（v65 第二稿：每块按看得见的部分量，扣除雾和暖调后）
+  blue:   [[.228, .484, .714], [.518, .701, .841], [.725, .886, .952]], // 石青团（芙蓉城前几团、雨溜脚）
+  yl:     [[.120, .291, .449], [.415, .567, .692], [.683, .820, .930]], // 雨溜双峰、碑右前青灰石
+  tc:     [[.337, .508, .639], [.487, .647, .763], [.593, .747, .870]], // 天成碑
+  grey:   [[.365, .407, .469], [.554, .605, .654], [.653, .708, .762]], // 碑下灰圆石
+  warm:   [[.700, .749, .735], [.852, .835, .837], [.977, .921, .939]], // 暖灰绿（题「芙蓉城」的左峰）
+  cool:   [[.552, .582, .579], [.729, .790, .788], [.775, .836, .854]], // 冷灰绿（右峰）
+  pale:   [[.440, .466, .426], [.724, .712, .658], [.979, .925, .856]], // 碑右后淡山
+  green:  [[.549, .534, .453], [.699, .705, .613], [.809, .825, .723]], // 亭后绿脊
+  ochre:  [[.529, .504, .443], [.679, .644, .563], [.779, .745, .653]], // 亭后绿脊上的赭
+  ergu:   [[.450, .500, .530], [.560, .620, .650], [.650, .690, .700]], // 二姑峰
+  blue2:  [[.172, .387, .610], [.272, .487, .690], [.372, .567, .750]], // 碑前石青团（比芙蓉城前那几团深）
+  green2: [[.463, .423, .320], [.613, .593, .480], [.723, .713, .590]], // 右下角、碑左两面绿坡（朝光）
+  ochre2: [[.443, .393, .310], [.593, .533, .430], [.693, .633, .520]], // 那两面坡上的赭
+  blue3:  [[.041, .457, .731], [.369, .587, .751], [.622, .690, .771]], // 亭后绿脊拱下的石青团
+};
+export const PEAK_ORDER = ['blue', 'yl', 'tc', 'grey', 'warm', 'cool', 'pale', 'green', 'ochre', 'ergu', 'blue2', 'green2', 'ochre2', 'blue3'];
+export function peakMaterial() {
+  const uT = []; for (const k of PEAK_ORDER) for (const c of PEAK_TONES[k]) uT.push(new THREE.Vector3(...c));
+  return new THREE.ShaderMaterial({
+    vertexShader: /* glsl */`
+      attribute float aH; attribute float aM; attribute float aM2; attribute float aM3; attribute float aO; varying vec3 vW; varying vec3 vN; varying float vH; varying float vM; varying float vM2; varying float vM3; varying float vO;
+      void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; vN=normalize(mat3(modelMatrix)*normal); vH=aH; vM=aM; vM2=aM2; vM3=aM3; vO=aO; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: /* glsl */`
+      varying vec3 vW; varying vec3 vN; varying float vH; varying float vM; varying float vM2; varying float vM3; varying float vO;
+      ${COMMON}${COLORS}
+      uniform vec3 uK; // 调色时整体乘的系数
+      uniform vec3 uT[42]; // PEAK_TONES，按 PEAK_ORDER 每块三档
+      uniform float uCap; // 天成碑碑顶亮边的下沿（世界 y）
+      vec3 ramp(vec3 a, vec3 b, vec3 c, float t){ return t < .5 ? mix(a, b, t*2.) : mix(b, c, t*2. - 1.); }
+      float w1(float m, float c){ return 1. - smoothstep(.012, .03, abs(m - c)); }
+      vec4 tw0(float m){ return vec4(w1(m, .1), w1(m, .15), w1(m, .2), w1(m, .25)); }
+      vec4 tw1(float m){ return vec4(w1(m, .3), w1(m, .35), w1(m, .4), w1(m, .45)); }
+      vec4 tw2(float m){ return vec4(w1(m, .5), w1(m, .6), w1(m, .05), w1(m, .55)); }
+      float tw3(float m){ return w1(m, .65); }
+      void main(){
+        vec3 n = normalize(vN); float up = n.y;
+        float lit = clamp(dot(n, normalize(vec3(-.45,.8,.4))), 0., 1.);
+        float nn = vnoise(vW.xz*.09 + vW.y*.05), n2 = vnoise(vW.xz*.45 - vW.y*.22), n3 = vnoise(vec2(dot(vW.xz, vec2(.7,.7))*.6, vW.y*.08));
+        float occ = smoothstep(.04, .6, vO);
+        // 三档里取哪儿：受光面亮、背光面暗，块与块相挤处（遮蔽）深一层，大片的晕染（低频噪声）
+        float t = clamp(.26 + lit*.35 + up*.06 - occ*.5 + (nn - .5)*.5 + (n2 - .5)*.15, 0., 1.); // 原画是一层层平涂的晕染，明暗只轻轻带一点（v65 朝天的圆包不再亮得发白）
+        #define TN(i) ramp(uT[i*3], uT[i*3+1], uT[i*3+2], t)
+        vec3 cB = TN(0), cY = TN(1), cT = TN(2), cR = TN(3), cW = TN(4), cC = TN(5), cP = TN(6), cG = TN(7), cO = TN(8), cE = TN(9), cB2 = TN(10), cG2 = TN(11), cO2 = TN(12), cB3 = TN(13);
+        // v65 两块交界的三角形上色码是插值的，直接取会从中间几种色穿过去（石青团和绿坡之间一圈白边）。
+        // 顶点上另带色码的平方、立方，插值后按「两种色各占几成」反解出两头的码 ma、mb 和比例，只在这两种色之间过渡
+        float mu = vM, s2 = max(vM2 - mu*mu, 0.), pA = 0., ma = mu, mb = mu;
+        if (s2 > 4e-6) { float sd = sqrt(s2), k3 = vM3 - 3.*mu*vM2 + 2.*mu*mu*mu, g = k3/(s2*sd), q = g/sqrt(g*g + 4.), p = clamp((1. - q)*.5, .02, .98);
+          ma = mu + sd*sqrt((1. - p)/p); mb = mu - sd*sqrt(p/(1. - p)); pA = smoothstep(.3, .7, p); }
+        vec4 a0 = tw0(ma), a1 = tw1(ma), a2 = tw2(ma), b0 = tw0(mb), b1 = tw1(mb), b2 = tw2(mb);
+        float a3 = tw3(ma), b3 = tw3(mb), sa = max(dot(a0 + a1 + a2, vec4(1.)) + a3, 1e-3), sb = max(dot(b0 + b1 + b2, vec4(1.)) + b3, 1e-3);
+        vec4 W0 = mix(b0/sb, a0/sa, pA), W1 = mix(b1/sb, a1/sa, pA), W2 = mix(b2/sb, a2/sa, pA);
+        float wB = W0.x, wY = W0.y, wT = W0.z, wR = W0.w, wW = W1.x, wC = W1.y, wP = W1.z, wH = W1.w, wG = W2.x, wE = W2.y;
+        float wB2 = W2.z, wH2 = W2.w, wB3 = mix(b3/sb, a3/sa, pA); // v65 近处石青团、右下绿坡各自一套色
+        float ws = max(wB + wY + wT + wR + wW + wC + wP + wH + wG + wE + wB2 + wH2 + wB3, 1e-3);
+        vec3 slope = mix(cG, cO, smoothstep(.5, .8, n3 + occ*.35)*.4); // 赭只是坡上淡淡几片、石脚凹处多一点
+        // 山身：朝天的坡面是绿坡（夹几片赭），陡的立面是灰青的石
+        vec3 body = mix(mix(cC, cB, .55), slope, smoothstep(.42, .72, up + (n2 - .5)*.25));
+        // 绿坡（亭后、碑左下、右下角）：几乎全是绿，只在很陡、很凹的地方露一点灰石
+        float hs = smoothstep(-.25, .05, up + (n2 - .5)*.3 - occ*.25), so = smoothstep(.5, .8, n3 + occ*.35)*.4;
+        vec3 hill = mix(mix(cR, cC, .5), slope, hs), hill2 = mix(mix(cR, cC, .5), mix(cG2, cO2, so), hs);
+        vec3 col = (cB*wB + cY*wY + cT*wT + cR*wR + cW*wW + cC*wC + cP*wP + hill*wH + body*wG + cE*wE + cB2*wB2 + hill2*wH2 + cB3*wB3) / ws;
+        float wF = wH2; wH += wH2; wB += wB2 + wB3; // 下面的淡染、坎面：近处两套和原来的一样处理（wF：右下、碑左那两面坡，披麻线顺坡往下）
+        // 石绿、石青的淡染（原画坡上、灰绿峰上一片片透绿透青，不是一色平涂）
+        float wsh = smoothstep(.5, .78, vnoise(vW.xz*.05 + vW.y*.03 + 7.3)), wsb = smoothstep(.55, .82, vnoise(vW.xz*.06 - vW.y*.04 + 2.1));
+        col = mix(col, col*vec3(.86, 1.02, .9), wsh*(wH + wG + wW + wC*.7 + wR*.5)/ws*.6);
+        col = mix(col, mix(col, cB, .5), wsb*(wW + wC + wR*.5)/ws*.45);
+        // 峰上朝天的坎面、峰脚的缓坡透一点石绿（原画峰腰、峰脚一片片绿，上面有苔点）
+        float shelf = smoothstep(.62, .9, up)*(1. - (wG + wH + wP)/ws)*(1. - occ); // 凹缝里（两块交接处）不算坎面，不然交接处一圈发亮
+        col = mix(col, cG, shelf*.55);
+        // 块与块相挤、峰脚深处：凹里透赭
+        col = mix(col, col*.82 + cO*.18, occ*smoothstep(.55, .2, vH)*.6);
+        // 竖皴：顺峰势的淡墨长线，按投影取（不随法线跳，大石面上不绕成木纹）；灰绿峰上淡淡几道（v65 原画芙蓉城上竖线很淡，多是一层层圆包的弧线）、石青团上少
+        float ax = 0.;
+        for (int pj = 0; pj < 2; pj++) {
+          float wgt = pj == 0 ? smoothstep(.25, .6, abs(n.z)) : smoothstep(.25, .6, abs(n.x));
+          if (wgt < .01) continue;
+          vec2 q = vec2(pj == 0 ? vW.x*sign(n.z + 1e-4) : -vW.z*sign(n.x + 1e-4), vW.y);
+          float lc = q.x*1.1 + (vnoise(vec2(q.x*.2, q.y*.04)) - .5)*2.6, lcw = fwidth(lc) + 1e-4, lcd = min(fract(lc), 1. - fract(lc));
+          float seg = smoothstep(.42, .72, vnoise(vec2(floor(lc)*3.1 + 1.3, q.y*.12)));
+          ax = max(ax, (1. - smoothstep(lcw*.5, lcw*1.6 + .03, lcd))*seg*smoothstep(.7, .25, lcw)*wgt);
+        }
+        float cun = (wW*.3 + wC*.3 + wT*.25 + wR*.5 + wP*.3 + wB*.35 + wY*.45 + wE*.45 + wG*.3) / ws * (1. - smoothstep(.55, .85, up));
+        col = mix(col, col*.72 + INK*.06, ax*cun*.6);
+        col = mix(col, col*.74 + INK*.07, ax*wF/ws*smoothstep(.15, .4, up)*.7); // v65 原画右下、碑左两面坡上的披麻线顺着坡往下斜，不是一圈圈等高线
+        // 绿坡上顺坡势的长线（原画坡上一道道淡墨的披麻线）：等高线被低频噪声扭弯，断成一段一段
+        float hl = vW.y*.55 + (vnoise(vW.xz*.035) - .5)*9. + (vnoise(vW.xz*.11) - .5)*2.2, hlw = fwidth(hl) + 1e-4, hld = min(fract(hl), 1. - fract(hl));
+        float hseg = smoothstep(.4, .7, vnoise(vec2(floor(hl)*2.7 + .5, dot(vW.xz, vec2(.6, -.8))*.08)));
+        float hk = (1. - smoothstep(hlw*.5, hlw*1.5 + .02, hld))*hseg*smoothstep(.6, .2, hlw)*(wH - wF + wG*.6)/ws*smoothstep(.15, .45, up);
+        col = mix(col, col*.7 + INK*.08, hk*.75);
+        // 天成碑碑顶一道更亮更青的石面，下沿一道墨线（原画从高处看得见碑顶）
+        float capw = fwidth(vW.y) + 1e-4, tw = wT/ws;
+        col = mix(col, uT[8]*vec3(1.02, 1.04, 1.07), smoothstep(uCap - capw, uCap + capw, vW.y)*tw*.75);
+        col = mix(col, INK*.9 + col*.25, (1. - smoothstep(capw*.5, capw*1.6 + .04, abs(vW.y - uCap)))*tw*.55*smoothstep(.2, .5, vnoise(vW.xz*.4)));
+        // 块的轮廓里侧一道淡墨（沿遮蔽的等值线，是线不是点）
+        float fw = fwidth(vO) + 1e-4, ln = 1. - smoothstep(fw*.6, fw*1.8, abs(vO - .32));
+        ln *= smoothstep(.3, .6, vnoise(vW.xz*.7 + vW.y*.5));
+        col = mix(col, INK*.9 + col*.25, ln*.4);
+        gl_FragColor = vec4(col*uK*shade(n), 1.);
+      }`,
+    uniforms: { uK: { value: new THREE.Vector3(1, 1, 1) }, uT: { value: uT }, uCap: { value: 1e4 } },
+  });
+}
+
 // ---------- 玉女潭崖壁：直接用原画崖壁的皴法 ----------
 export function cliffMaterial(tCliff) {
   return new THREE.ShaderMaterial({
