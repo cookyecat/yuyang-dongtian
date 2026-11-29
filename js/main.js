@@ -13,7 +13,7 @@ import { Kit, COL, buildYuguangGe, YUGUANG, buildHexPavilion, buildHall, buildAr
   spireGeometry, boulderGeometry, rockGeometry, buildCliff, treeVariant, cloudInstances, buildStairs } from './props.js';
 import { Figure } from './figures.js';
 import { BAKE, initBake, bakedFn, bakeOutput, bakedList, bakeList } from './bake.js';
-import { sdfArrays, vn3, pillarSdf } from './rockgen.js';
+import { sdfArrays, vn3, pillarSdf, pillarArrays } from './rockgen.js';
 import { Crane } from './crane.js';
 import { buildYuguangGeHD, buildHexPavilionHD, buildHallHD, buildRetreatHD, buildBareTree } from './buildings.js';
 import { statueMaterial, buildGuanyinStatue, loadGuanyinHead, buildGuanyinCanopy, buildBannerPole, buildBanner, buildMoyaCliff } from './guanyin.js';
@@ -103,7 +103,7 @@ function startRockWorker(list) {
 }
 const ROCKWAIT = { cancel: null };
 const ROCKS_READY = startRockWorker(bakedList(MOBILE ? 'rocks-m' : 'rocks-d')); // 手机、电脑用的石头精度不同，各记一份
-// v63 石柱（二姑峰、芙蓉城，见「叠山石」里 PILS 那段）：柱形在这里先定好，距离场取面交给第二个后台线程（index.html 开头建的 __pilWorker），
+// v63 石柱（二姑峰、芙蓉城，见「叠山石」里 PILS 那段）：柱形在这里先定好，距离场取面交给另两个后台线程（index.html 开头建的 __pilWorkers），
 // 主线程同时去铺地形、盖房子；合并岩石（pan7Mesh）前再等它。Worker 起不来、超时就现场算，结果一样
 function pillarSpecs() {
   const S = [], PT = 0.585; // 石柱的色（art.js pl）
@@ -116,54 +116,58 @@ function pillarSpecs() {
     let z0 = Math.min(...P.map((c) => c.z - c.r * 2 - lz(c))) - 1, z1 = Math.max(...P.map((c) => c.z + c.r * 2 + lz(c))) + 1;
     for (const c of cols) if (c.ell) { const [cx, , cz, rx, , rz] = c.ell; x0 = Math.min(x0, cx - rx - 1); x1 = Math.max(x1, cx + rx + 1); z0 = Math.min(z0, cz - rz - 1); z1 = Math.max(z1, cz + rz + 1); }
     const y0 = Math.min(...P.map((c) => c.y0)), y1 = Math.max(...cols.map((c) => (c.ell ? c.ell[1] + c.ell[4] : c.top))) + 1;
-    S.push({ cols, seed, cell, o, tone, B: [x0, x1, y0, y1, z0, z1] });
+    S.push({ cols, seed, cell, o, tone, B: [x0, x1, y0, y1, z0, z1], sharp: o.sharp });
   };
-  const C1 = MOBILE ? 1.6 : 1.2;
   // —— 二姑峰（亭左后，原画左上）：两块宽厚的石柱并立，宽面朝画境镜头；高的在右，矮的在左，顶都微微往左歪，矮的那块头往左勾、肩往左落进云里 ——
   group([
     { x: -189.6, z: -41.2, r: 2.7, asp: 1.7, ry: -0.49, top: 40, lean: [-0.035, 0.01], cap: 0.9, tcut: 0.08, tilt: 0.15, flare: 0.45, taper: 0.12, ledges: [[0.42, 0.08]], rough: 0.4, cuts: 2, lumps: 1, pines: [[0.6, 0.4, 0.75]] },
     { x: -195.2, z: -37.8, r: 2.4, asp: 1.5, ry: -0.49, top: 36.2, lean: [-0.09, 0.01], cap: 1.0, tcut: 0.06, tilt: 0.15, flare: 0.6, taper: 0.1, head: 0.1, ledges: [[0.55, 0.07]], rough: 0.36, cuts: 2 },
     { ell: [-198, 30.4, -36.9, 3.2, 2.8, 2.5] }, // 矮的那块的肩，往左落进云里
-  ], 6301, MOBILE ? 0.42 : 0.3, { kU: 1.1 });
-  // —— 芙蓉城：照原画是一整座石山——下面一整块下宽上收的山身，上面几瓣宽厚的石峰挤成一朵合着的芙蓉：中间一瓣最高（顶 110 米），
-  // 四面几瓣矮些、往外微张，高低一圈圈落下来；每瓣分层往里收（层沿是坎），顶是歪着的圆头，瓣与瓣之间留竖缝。山脚埋在亭后的云谷里（谷底约 38 米） ——
-  const F = (o) => ({ taper: 0.26, flare: 0.5, bulge: 0.035, lumps: 2, tilt: 0.25, side: 3, cuts: 5, cf: 0.74, cr: 0.16, cmin: 0.72, cap: 0.6, ...o });
+  ], 6301, MOBILE ? 0.42 : 0.3, { kU: 1.1 }, 0.58);
+  // —— 芙蓉城：照原画是一整座石山——下面一整块下宽上收的山身，上面几瓣宽厚的石峰挤成一朵合着的芙蓉：中间一瓣最高（顶 145 米），
+  // 四面几瓣矮些、往外微张，高低一圈圈落下来；每瓣分几层往里收（层沿是坎），从顶往下劈几道竖缝，顶是歪着的圆头，瓣与瓣之间留竖缝。山脚埋在亭后的云谷里（谷底约 38 米）
+  // v64 Yang：再高些才有意境；颜色、纹理要精雕——加高到原来尖柱的高度，网格加密、石面不磨圆，各瓣石青、灰绿相间（tn，art.js pl） ——
+  const F = (o) => ({ taper: 0.26, flare: 0.5, bulge: 0.035, lumps: 2, tilt: 0.35, side: 0, cuts: 5, cf: 0.74, cr: 0.16, cmin: 0.72, cap: 0.7, tcut: 0.75, grooves: 3, fine: 0.6, ...o }); // tcut 大些：顶是歪的圆头，不是一刀削平（像树桩）；不鼓石包（大了像树瘤）
+  const BL = 0.58, GG = 0.588, BG = 0.584; // 石青、灰绿、青绿
   const LC = [-171, -70], pet = (deg, d, o) => { const a = deg * Math.PI / 180, lo = o.lo ?? 0.05; return F({ x: LC[0] + Math.cos(a) * d, z: LC[1] + Math.sin(a) * d, lean: [Math.cos(a) * lo, Math.sin(a) * lo], ry: a, ...o }); };
+  const C0 = MOBILE ? 1.2 : 0.8, C2 = MOBILE ? 1.4 : 1.0;
   group([
-    F({ x: LC[0] + 1, z: LC[1] - 1, r: 12, asp: 1.3, ry: 0.3, top: 76, taper: 0.3, flare: 0.3, cap: 0.45, ledges: [[0.45, 0.1]], side: 6, lumps: 0, pines: [[9, 5, 1.2], [-10, -3, 1.1], [2, -11, 1.0], [-6, 9, 1.0]] }), // 山身
-    F({ x: LC[0], z: LC[1], r: 8.5, asp: 1.25, top: 110, ledges: [[0.55, 0.12], [0.78, 0.08]], side: 4, pines: [[-1.5, 1, 1.6], [1.5, -1, 1.3]] }), // 主峰
-    pet(25, 10, { r: 6.8, asp: 1.4, top: 93, ledges: [[0.6, 0.12]], pines: [[0, 0, 1.3]] }), // 东南，朝亭
-    pet(145, 10.5, { r: 7, asp: 1.4, top: 89, ledges: [[0.62, 0.1]], pines: [[0.5, 0, 1.3]] }), // 西南
-    pet(-95, 10, { r: 7, asp: 1.3, top: 86 }), // 北
-    pet(-35, 11, { r: 6, asp: 1.3, top: 82, lo: 0.07, pines: [[0, 0, 1.1]] }), // 东北
-    pet(-150, 11, { r: 6, asp: 1.3, top: 79, lo: 0.07 }), // 西北
-    pet(85, 10, { r: 5.5, top: 80, lo: 0.07, pines: [[0, 0, 1.0]] }), // 正南的矮瓣
-  ], 6302, C1, { kU: 2.2 });
+    F({ x: LC[0] + 1, z: LC[1] - 1, r: 13, asp: 1.3, ry: 0.3, top: 88, taper: 0.3, flare: 0.3, cap: 0.45, ledges: [[0.38, 0.112], [0.62, 0.098]], side: 0, lumps: 0, grooves: 4, tn: BL, pines: [[9, 5, 1.2], [-10, -3, 1.1], [2, -11, 1.0], [-6, 9, 1.0]] }), // 山身
+    F({ x: LC[0], z: LC[1], r: 9.5, asp: 1.25, top: 145, ledges: [[0.3, 0.112], [0.46, 0.14], [0.63, 0.098], [0.8, 0.084]], side: 0, grooves: 4, tn: GG, pines: [[-1.5, 1, 1.7], [1.5, -1, 1.4]] }), // 主峰
+    pet(30, 10.5, { r: 7.5, asp: 1.4, top: 126, ledges: [[0.4, 0.126], [0.62, 0.112], [0.8, 0.084]], tn: BL, pines: [[0, 0, 1.4]] }), // 东南，朝亭
+    pet(145, 11, { r: 7.8, asp: 1.4, top: 120, ledges: [[0.42, 0.14], [0.66, 0.112]], tn: GG, pines: [[0.5, 0, 1.4]] }), // 西南
+    pet(-95, 10.5, { r: 8, asp: 1.3, top: 115, ledges: [[0.45, 0.126], [0.7, 0.098]], tn: BL }), // 北
+    pet(-35, 11.5, { r: 6.8, asp: 1.3, top: 108, lo: 0.07, ledges: [[0.5, 0.126], [0.72, 0.084]], tn: BG, pines: [[0, 0, 1.2]] }), // 东北
+    pet(-150, 11.5, { r: 6.8, asp: 1.3, top: 104, lo: 0.07, ledges: [[0.52, 0.112]], tn: GG }), // 西北
+    pet(85, 10.5, { r: 6.2, top: 100, lo: 0.07, ledges: [[0.48, 0.126], [0.7, 0.098]], tn: BL, pines: [[0, 0, 1.1]] }), // 正南的矮瓣
+  ], 6302, C0, { kU: 2.2, sharp: true });
   // —— 四面几座小些的青峰，和芙蓉城隔着云，都比芙蓉城矮一截，收分也大些，像一座座小山头 ——
-  const G = (o) => F({ taper: 0.42, flare: 0.6, ...o });
-  group([G({ x: -149, z: -52, r: 7, asp: 1.4, top: 80, lean: [0.04, 0.03], ledges: [[0.45, 0.12]], sub: 1, pines: [[0, 0, 1.2]] })], 6303, C1, {}, 0.59);
-  group([G({ x: -183, z: -98, r: 7.5, asp: 1.5, top: 82, lean: [-0.02, -0.04], ledges: [[0.45, 0.12]], sub: 1, pines: [[0, 0, 1.3]] })], 6305, C1, {}, 0.59);
-  group([G({ x: -145, z: -82, r: 6.2, asp: 1.3, top: 76, lean: [0.05, -0.02], ledges: [[0.5, 0.12]], pines: [[0, 0, 1.1]] })], 6306, C1);
-  group([G({ x: -163, z: -47, r: 5.2, asp: 1.3, top: 64, lean: [0.02, 0.04], ledges: [[0.5, 0.12]] })], 6307, C1);
+  const G = (o) => F({ taper: 0.42, flare: 0.6, grooves: 2, ...o });
+  group([G({ x: -149, z: -52, r: 7.5, asp: 1.4, top: 100, lean: [0.04, 0.042], ledges: [[0.42, 0.14], [0.68, 0.098]], sub: 1, tn: BG, pines: [[0, 0, 1.3]] })], 6303, C2, { sharp: true });
+  group([G({ x: -183, z: -98, r: 8, asp: 1.5, top: 102, lean: [-0.02, -0.04], ledges: [[0.45, 0.14], [0.7, 0.098]], sub: 1, tn: GG, pines: [[0, 0, 1.4]] })], 6305, C2, { sharp: true });
+  group([G({ x: -145, z: -82, r: 6.8, asp: 1.3, top: 94, lean: [0.05, -0.02], ledges: [[0.5, 0.14]], tn: BL, pines: [[0, 0, 1.2]] })], 6306, C2, { sharp: true });
+  group([G({ x: -163, z: -47, r: 5.6, asp: 1.3, top: 78, lean: [0.02, 0.056], ledges: [[0.5, 0.14]], tn: BL })], 6307, C2, { sharp: true });
   // —— 西边岭上云海里的青峰（原来六根细柱）：岭上本来就高，峰只露出一截 ——
-  group([G({ x: -200, z: -56, r: 6, asp: 1.3, top: 74, lean: [-0.03, 0.02], ledges: [[0.5, 0.12]], pines: [[0, 0, 1.2]] })], 6308, C1);
+  group([G({ x: -200, z: -56, r: 6.5, asp: 1.3, top: 90, lean: [-0.03, 0.02], ledges: [[0.5, 0.14]], tn: GG, pines: [[0, 0, 1.3]] })], 6308, C2, { sharp: true });
   group([
-    G({ x: -200, z: -72, r: 7, asp: 1.4, top: 82, lean: [-0.02, 0], ledges: [[0.45, 0.12]], sub: 1, pines: [[0.5, -0.5, 1.3]] }),
-    G({ x: -204, z: -85, r: 6, top: 76, lean: [-0.04, -0.03], ledges: [[0.5, 0.12]] }),
-  ], 6309, C1, { kU: 2 });
+    G({ x: -200, z: -72, r: 7.5, asp: 1.4, top: 108, lean: [-0.02, 0], ledges: [[0.4, 0.14], [0.66, 0.098]], sub: 1, tn: BL, pines: [[0.5, -0.5, 1.4]] }),
+    G({ x: -204, z: -85, r: 6.5, top: 96, lean: [-0.04, -0.03], ledges: [[0.5, 0.14]], tn: BG }),
+  ], 6309, C2, { kU: 2, sharp: true });
   return S;
 }
-const pilArrays = ({ cols, seed, cell, o, tone, B }) => sdfArrays(pillarSdf(cols, seed, o), B, cell, { hy: [B[2] + 2, B[3] - 1], tone, occ: Math.max(0.5, cell * 1.2) });
 function startPilWorker(specs) {
-  const got = [], W = { got, cancel: null };
-  W.ready = new Promise((done) => {
+  // v64 两个线程分着算：最重的那簇（芙蓉城，盒子最大）单给一个，其余给另一个
+  const got = [], W = { got, cancel: null, t0: performance.now() }, cost = specs.map((S) => (S.B[1] - S.B[0]) * (S.B[3] - S.B[2]) * (S.B[5] - S.B[4]) / S.cell ** 3);
+  const big = cost.indexOf(Math.max(...cost)), jobs = [specs.map((S, i) => [i, S]).filter(([i]) => i === big), specs.map((S, i) => [i, S]).filter(([i]) => i !== big)];
+  const ws = [];
+  W.ready = Promise.all(jobs.map((J, k) => new Promise((done) => {
     let w; const end = () => { try { w && w.terminate(); } catch (e) {} done(); };
-    if (typeof Worker === 'undefined') return done();
-    try { w = window.__pilWorker || new Worker(new URL('./rockworker.js', import.meta.url), { type: 'module' }); } catch (e) { return done(); }
+    if (typeof Worker === 'undefined' || !J.length) return done();
+    try { w = window.__pilWorkers?.[k] || new Worker(new URL('./rockworker.js', import.meta.url), { type: 'module' }); } catch (e) { return done(); }
     w.onmessage = (e) => { if (e.data.pil < 0) return end(); got[e.data.pil] = e.data.A; };
-    w.onerror = end; w.postMessage({ pil: specs });
-    W.cancel = end;
-  });
+    w.onerror = end; w.postMessage({ pil: J }); ws.push(end);
+  })));
+  W.cancel = () => ws.forEach((f) => f());
   return W;
 }
 const PILS = pillarSpecs(), PILW = startPilWorker(PILS);
@@ -606,6 +610,15 @@ for (const S of PILS) { // 柱形在 pillarSpecs()，取面在后台线程；这
       if (sdf(x, c.top + 1, z) < 0) continue; // 上头压着别的峰（山身肩上那几棵）
       for (let y = c.top + 1; y > c.top - c.r * 2; y -= 0.1) if (sdf(x, y, z) < 0) { PILTOPS.push([x, z, s, y - 0.25]); break; }
     }
+    // v64 石坎上也长几棵小松（原画石峰一层层的坎沿上一撮撮墨绿）：在坎上下各量一次柱身半径，坎面够宽才种
+    if (c.tn != null) for (const [lt] of c.ledges ?? []) for (let k = 0; k < 2; k++) {
+      const H = c.top - c.y0, a = (c.x * 7.1 + c.z * 3.3 + lt * 50 + k * 2.6) % 6.283, ca = Math.cos(a), sa = Math.sin(a), yl = c.y0 + H * lt;
+      const ox = c.x + (c.lean?.[0] ?? 0) * lt * lt * H, oz = c.z + (c.lean?.[1] ?? 0) * lt * lt * H;
+      const rad = (yy) => { for (let rr = c.r * 2.4; rr > 0; rr -= 0.2) if (sdf(ox + ca * rr, yy, oz + sa * rr) < 0) return rr; return 0; };
+      const rU = rad(yl + 2), rL = rad(yl - 1.5); if (rL - rU < 0.5) continue;
+      const rr = (rU + rL) / 2 + 0.15, x = ox + ca * rr, z = oz + sa * rr;
+      for (let y = yl + 3; y > yl - 3; y -= 0.1) if (sdf(x, y, z) < 0) { PILTOPS.push([x, z, 0.6 + ((k + Math.round(lt * 10)) % 3) * 0.15, y - 0.2]); break; }
+    }
   }
 }
 // 觀音岩（v39 起是 world.js LOBED3 里的一座青绿圆山，不再立石柱）
@@ -1002,8 +1015,8 @@ const grey6Mesh = GREY6.length ? new THREE.Mesh(mergeGeometries(GREY6), rockMate
 { // v63 等后台线程雕好的石柱（最多 6 秒），没送回来的现场算
   const t = performance.now(); await Promise.race([PILW.ready, new Promise((r) => setTimeout(r, 6000))]); PILW.cancel && PILW.cancel();
   const w = performance.now() - t; let n = 0;
-  PILS.forEach((S, i) => { const A = PILW.got[i] || (n++, pilArrays(S)); for (const [k, c] of [['position', 3], ['normal', 3], ['aH', 1], ['aM', 1], ['aO', 1]]) PILG[i].setAttribute(k, new THREE.BufferAttribute(A[k], c)); });
-  window.__pilMs = performance.now() - t; console.info(`[pillars] worker ${PILS.length - n}/${PILS.length}, waited ${w.toFixed(0)}ms, total ${window.__pilMs.toFixed(0)}ms`);
+  PILS.forEach((S, i) => { const A = PILW.got[i] || (n++, pillarArrays(S)); for (const [k, c] of [['position', 3], ['normal', 3], ['aH', 1], ['aM', 1], ['aO', 1]]) PILG[i].setAttribute(k, new THREE.BufferAttribute(A[k], c)); });
+  window.__pilMs = performance.now() - t; console.info(`[pillars] worker ${PILS.length - n}/${PILS.length}, ${(t - PILW.t0).toFixed(0)}ms after start, waited ${w.toFixed(0)}ms, total ${window.__pilMs.toFixed(0)}ms`);
 }
 const pan7Mesh = new THREE.Mesh(mergeGeometries(PAN7), rockMaterial(tex.rock, tex.cliff, { paint: true })); scene.add(pan7Mesh); // v36 磐玉隈巨岩
 const blue6Mesh = BLUE6.length ? new THREE.Mesh(mergeGeometries(BLUE6), rockMaterial(tex.rock, tex.cliff, { paint: true })) : null; if (blue6Mesh) scene.add(blue6Mesh); // v35 琪樹峡石青石

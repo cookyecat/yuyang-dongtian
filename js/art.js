@@ -342,16 +342,17 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
           bD = mix(bD, mix(vec3(.43,.51,.47), vec3(.6,.69,.62), bl), smoothstep(.55, .85, up));
           blue = mix(blue, bD, dm);
           blue = mix(blue, mix(vec3(.47,.36,.25), vec3(.75,.62,.45), bl), smoothstep(.815, .825, vM)*smoothstep(.845, .835, vM)*smoothstep(-284., -290., vW.x)); // 四陽洞的暖赭岩脚（vM≈.83）
-          // v63 二姑峰、芙蓉城、西岭青峰的石柱（vM≈.585，main.js PILLARS）：原画 1263 的石柱通体石青，向阳面浅、背光面深，柱头一抹亮石青，
-          // 往下渐成青灰，脚下才透赭；朝天的坎面、圆头顶上是石绿
+          // v63 二姑峰、芙蓉城、西岭青峰的石柱（vM .576~.594，main.js pillarSpecs）。v64 Yang：颜色不好看、没纹理——原来通体一片深紫蓝平涂。
+          // 照原画 1263 改：各瓣颜色不一，石青（tn .58）、青绿（.584）、灰绿（.588）相间；石青偏青不偏紫，向阳面浅、背光面深，
+          // 峰头一抹亮，往下渐成青灰，脚下才透赭；朝天的坎面、圆头顶上是石绿。纹理在下面：竖皴、斧劈皴、坎沿墨线、石缝晕深
           float pl = smoothstep(.574, .578, vM)*smoothstep(.596, .592, vM)*smoothstep(-214., -211., vW.x)*smoothstep(-136., -139., vW.x);
           if (pl > 0.) {
             top = mix(top, smoothstep(.0, .07, vH + up*.08 + (nn - .5)*.04), pl); // 赭色只在柱脚最下一截（埋在云里），不像树干
-            vec3 bA = mix(vec3(.19,.27,.44), vec3(.33,.47,.69), clamp(bl*1.1 - .05, 0., 1.));
-            bA = mix(bA, mix(vec3(.24,.34,.38), vec3(.43,.56,.55), clamp(bl*1.1, 0., 1.)), smoothstep(.586, .59, vM)*.75); // vM≈.59 的几簇偏青绿（原画芙蓉城几瓣是灰绿的）
-            bA = mix(bA, vec3(.43,.57,.77), smoothstep(.5, .95, vH)*smoothstep(.35, .85, lit)*.5);
-            bA = mix(bA, mix(vec3(.27,.32,.37), vec3(.46,.52,.54), bl), smoothstep(.5, .15, vH)*.55);
-            bA = mix(bA, mix(vec3(.36,.48,.42), vec3(.53,.66,.53), bl), smoothstep(.55, .85, up)*.8);
+            float gg = smoothstep(.581, .587, vM), b2 = clamp(lit*1.05 + nn*.3 - .05, 0., 1.);
+            vec3 bA = mix(mix(vec3(.2,.31,.43), vec3(.38,.55,.7), b2), mix(vec3(.27,.37,.37), vec3(.5,.62,.57), b2), gg);
+            bA = mix(bA, mix(vec3(.47,.63,.76), vec3(.6,.71,.64), gg), smoothstep(.55, .95, vH)*smoothstep(.4, .85, lit)*.45);
+            bA = mix(bA, mix(vec3(.26,.33,.38), vec3(.46,.53,.54), b2), smoothstep(.42, .1, vH)*.5);
+            bA = mix(bA, mix(vec3(.37,.49,.39), vec3(.55,.67,.51), b2), smoothstep(.55, .85, up)*.85);
             blue = mix(blue, bA, pl);
           }
           // v57 卷尾峡谷两壁（vM≈.97，main.js wallSdf）：淡石绿灰，向阳面发白、背光偏青，只在壁脚透赭；石面不勾遮蔽线（大壁面上会绕成一圈圈木纹），改成竖的斧劈皴
@@ -371,6 +372,9 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
         float d = lum(tri(tRock, vW, n, .09)) - .5;
         #if defined(PAINT) || defined(GREY)
           d *= .35; // 琪樹峡的石面近乎平涂，不要斑驳的深点
+        #endif
+        #ifdef PAINT
+          d *= 1. + pl*.5; // v64 石柱的石面略有肌理（太重像树皮）
         #endif
         col *= 1. + d*.45;
         // 斧劈/披麻皴：石面上短而密的墨线
@@ -476,12 +480,15 @@ export function rockMaterial(tRock, tCliff, { crest = false, niche = false, jade
               al = max(al, (1. - smoothstep(fwp*.7, fwp*2. + .015, abs(px + W*.7)))*smoothstep(.3, .6, t)*smoothstep(1., .9, t)*step(h2, .45)*wgt);
             }
             float st = gw*smoothstep(.1, .26, vH)*(1. - smoothstep(.5, .85, up));
-            float sc = max(cel, plS*.45)*(1. - smoothstep(.55, .9, up));
+            float sc = max(cel, plS*.55)*(1. - smoothstep(.55, .9, up)); // v64 石柱的竖皴稀一些（密了像树皮）
             col = mix(col, col*.7, hv*.55*sc);
             col = mix(col, INK*.85 + col*.25, vl*.55*sc);
             col = mix(col, col*.76, hv*.5*st);
             col = mix(col, col*vec3(.6,.65,.67), ax*.55*st);
             col = mix(col, INK*.85 + col*.25, al*.45*st);
+            // v64 石柱的坎沿：立面转成朝天的那道棱勾一笔断续的墨线（原画石峰一层层往里收，层沿都有线）
+            float fu = fwidth(up) + 1e-3, lip = (1. - smoothstep(fu*.8, fu*2.2 + .03, abs(up - .5)))*smoothstep(.3, .55, vnoise(vW.xz*.6 + vW.y*.4));
+            col = mix(col, INK*.85 + col*.2, lip*.5*plS);
           }
           #endif
         }

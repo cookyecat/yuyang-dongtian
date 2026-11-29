@@ -6,7 +6,7 @@
 <title>玉阳洞天游园</title>
 <script>/* v52 界面语言，在页面画出来之前定好（免得闪一下另一种）：链接 ?lang=en|zh > 自己点选过的 > 浏览器语言（偏好里有中文就中文，否则英文）。切换在 js/i18n.js */
 (function(){var d=document.documentElement,l,q=/[?&]lang=(en|zh)\b/i.exec(location.search);if(q)l=q[1].toLowerCase();else{try{l=localStorage.getItem('yydt-lang')}catch(e){}if(l!=='en'&&l!=='zh'){var a=navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language||''];l='en';for(var i=0;i<a.length;i++)if(/^zh\b/i.test(a[i]||'')){l='zh';break}}}d.setAttribute('data-lang',l);if(l==='en'){d.lang='en';document.title='Yuyang Dongtian Garden Walk';}})();</script>
-<script>try { window.__rockWorker = new Worker("js/rockworker.js", { type: "module" }); window.__pilWorker = new Worker("js/rockworker.js", { type: "module" }); } catch (e) {} /* v42 先把算石头的后台线程建起来，等 main.js 交清单；v63 另一个雕石柱 */</script>
+<script>try { window.__rockWorker = new Worker("js/rockworker.js", { type: "module" }); window.__pilWorkers = [0, 1].map(() => new Worker("js/rockworker.js", { type: "module" })); } catch (e) {} /* v42 先把算石头的后台线程建起来，等 main.js 交清单；v63 另两个雕石柱 */</script>
 <meta name="description" content="据仇英（款）《玉阳洞天图卷》复原的青绿山水 3D 场景：在浏览器里自由游览画中景致，接管画中人物，与他人互动，看昼夜流转。李揚（YANG LI）与 Claude 同制。A walkable blue-and-green landscape rebuilt in 3D from the Ming handscroll Yuyang Dongtian, bearing the signature of Qiu Ying. Made by Yang Li with Claude.">
 <meta name="author" content="YANG LI with Claude">
 <link rel="author" href="https://github.com/cookyecat">

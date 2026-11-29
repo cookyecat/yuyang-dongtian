@@ -156,10 +156,23 @@ export function craggyRockArrays(seed, { res = 22, squat = 0, smoothN = false } 
 // v47 大块山石（水犀洞双头峰、四陽洞洞后的大石台等）：直接给世界坐标里的距离场 sdf(x, y, z)，在盒子 B=[x0,x1,y0,y1,z0,z1] 里
 // 以 cell 米一格用 surface nets 取面（同嶙峋石）。aH 取 (y − hy[0]) / (hy[1] − hy[0])；aM 取 tone（数或 (x,y,z)=>数）；aO 取距离场遮蔽（occ 米一步）
 // field(n, fill)：取格点距离场的数组（默认现场算；要预存可以换成 bakedArray）。遮蔽按格点场三线性取值，不再调 sdf
-export function sdfArrays(sdf, B, cell, { hy = [B[2], B[3]], tone = 0.78, occ = 0.35, field = (n, fill) => { const a = new Float32Array(n); fill(a); return a; } } = {}) {
+export function sdfArrays(sdf, B, cell, { hy = [B[2], B[3]], tone = 0.78, occ = 0.35, smoothN = true, coarse = 0, field = (n, fill) => { const a = new Float32Array(n); fill(a); return a; } } = {}) {
   const [X0, X1, Y0, Y1, Z0, Z1] = B, nx = Math.max(2, Math.round((X1 - X0) / cell)), ny = Math.max(2, Math.round((Y1 - Y0) / cell)), nz = Math.max(2, Math.round((Z1 - Z0) / cell));
   const dx = (X1 - X0) / nx, dy = (Y1 - Y0) / ny, dz = (Z1 - Z0) / nz, sx = nx + 1, sy = ny + 1;
-  const F = field(sx * sy * (nz + 1), (F) => { for (let k = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) F[(k * sy + j) * sx + i] = sdf(X0 + i * dx, Y0 + j * dy, Z0 + k * dz); });
+  const F = field(sx * sy * (nz + 1), (F) => {
+    if (!coarse) { for (let k = 0; k <= nz; k++) for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) F[(k * sy + j) * sx + i] = sdf(X0 + i * dx, Y0 + j * dy, Z0 + k * dz); return; }
+    // v64 先隔 coarse 格取一遍粗场，离石面远（粗场插值的绝对值 > band）的细格点直接用插值，只在石面附近细算（大盒子省一大半）
+    const s = coarse, cx = Math.ceil(nx / s) + 1, cy = Math.ceil(ny / s) + 1, cz = Math.ceil(nz / s) + 1, Cg = new Float32Array(cx * cy * cz);
+    for (let k = 0; k < cz; k++) for (let j = 0; j < cy; j++) for (let i = 0; i < cx; i++) Cg[(k * cy + j) * cx + i] = sdf(X0 + i * s * dx, Y0 + j * s * dy, Z0 + k * s * dz);
+    const band = s * Math.max(dx, dy, dz) * 0.75 + 1.1; // 粗场插值的误差（锐角处约半个粗格）+ 取面、法线要用的一圈
+    for (let k = 0; k <= nz; k++) { const fk = k / s, k0 = Math.min(cz - 2, Math.floor(fk)), w = fk - k0;
+      for (let j = 0; j <= ny; j++) { const fj = j / s, j0 = Math.min(cy - 2, Math.floor(fj)), v = fj - j0;
+        for (let i = 0; i <= nx; i++) { const fi = i / s, i0 = Math.min(cx - 2, Math.floor(fi)), u = fi - i0, I = (a, b, c) => Cg[((k0 + c) * cy + j0 + b) * cx + i0 + a];
+          const c00 = I(0, 0, 0) + (I(1, 0, 0) - I(0, 0, 0)) * u, c10 = I(0, 1, 0) + (I(1, 1, 0) - I(0, 1, 0)) * u, c01 = I(0, 0, 1) + (I(1, 0, 1) - I(0, 0, 1)) * u, c11 = I(0, 1, 1) + (I(1, 1, 1) - I(0, 1, 1)) * u;
+          const e = (c00 + (c10 - c00) * v) * (1 - w) + (c01 + (c11 - c01) * v) * w;
+          F[(k * sy + j) * sx + i] = Math.abs(e) > band ? e : sdf(X0 + i * dx, Y0 + j * dy, Z0 + k * dz);
+        } } }
+  });
   const at = (x, y, z) => { // 格点场三线性取值（盒外取边上的值）
     const fi = Math.min(nx - 1e-4, Math.max(0, (x - X0) / dx)), fj = Math.min(ny - 1e-4, Math.max(0, (y - Y0) / dy)), fk = Math.min(nz - 1e-4, Math.max(0, (z - Z0) / dz));
     const i = Math.floor(fi), j = Math.floor(fj), k = Math.floor(fk), u = fi - i, v = fj - j, w = fk - k, I = (a, b, c) => F[((k + c) * sy + j + b) * sx + i + a];
@@ -204,7 +217,7 @@ export function sdfArrays(sdf, B, cell, { hy = [B[2], B[3]], tone = 0.78, occ = 
   { const nb = Array.from({ length: nv }, () => []);
     for (const q of Q) for (let i = 0; i < 4; i++) nb[q[i]].push(q[(i + 1) % 4], q[(i + 3) % 4]);
     const O2 = O.slice(); for (let v = 0; v < nv; v++) { let a = O[v] * 2, n = 2; for (const u of nb[v]) { a += O[u]; n++; } O2[v] = a / n; } O.set(O2);
-    const N2 = N.slice(); for (let v = 0; v < nv; v++) { let ax = N[v * 3] * 2, ay = N[v * 3 + 1] * 2, az = N[v * 3 + 2] * 2; for (const u of nb[v]) { ax += N[u * 3]; ay += N[u * 3 + 1]; az += N[u * 3 + 2]; } const l = Math.hypot(ax, ay, az) || 1; N2[v * 3] = ax / l; N2[v * 3 + 1] = ay / l; N2[v * 3 + 2] = az / l; } N.set(N2); }
+    if (smoothN) { const N2 = N.slice(); for (let v = 0; v < nv; v++) { let ax = N[v * 3] * 2, ay = N[v * 3 + 1] * 2, az = N[v * 3 + 2] * 2; for (const u of nb[v]) { ax += N[u * 3]; ay += N[u * 3 + 1]; az += N[u * 3 + 2]; } const l = Math.hypot(ax, ay, az) || 1; N2[v * 3] = ax / l; N2[v * 3 + 1] = ay / l; N2[v * 3 + 2] = az / l; } N.set(N2); } } // v64 smoothN:false 留住石面的棱角（石柱）
   const out = [], nrm = [], aH = [], aM = [], aO = [], tf = typeof tone === 'function' ? tone : () => tone;
   const put = (v) => { const x = V[v * 3], y = V[v * 3 + 1], z = V[v * 3 + 2]; out.push(x, y, z); nrm.push(N[v * 3], N[v * 3 + 1], N[v * 3 + 2]); aH.push(Math.min(1, Math.max(0, (y - hy[0]) / (hy[1] - hy[0])))); aM.push(tf(x, y, z)); aO.push(O[v]); };
   for (const [a, b, c, d] of Q) {
@@ -237,11 +250,14 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
         bulge: 0.07, bph: r() * 6.28, tw: (r() - 0.5) * 1.4, ledges: [], lean: [0, 0], cuts: 3, s: sd, ...c };
       o.H = o.top - o.y0; o.rough ??= Math.min(1.4, o.r * 0.17);
       o.cs = Math.cos(o.ry); o.sn = Math.sin(o.ry); o.ax = o.r * Math.sqrt(o.asp); o.az = o.r / Math.sqrt(o.asp);
+      o.LL = Math.hypot(...o.lean); o.RX = o.ax * (1 + o.flare) * (1.15 + o.a + o.bulge + (o.head || 0)); // 外包半径（早退、下界用）
       // 斧劈：柱身一侧削平一面，削面在某个高度斜斜地往里退一截（一道斜坎），上头那段整面缩进去；削面跟着柱轴和收分走
       o.P = []; for (let k = 0; k < o.cuts; k++) o.P.push([r() * 6.28, (o.cf ?? 0.8) + r() * (o.cr ?? 0.14), 0.25 + r() * 0.6, 0.6 + r() * 0.5, Math.min(2.2, o.r * (0.12 + r() * 0.1))]); // [方向, 削面离轴/半宽, 斜坎高度 t, 斜率, 斜坎半高（米）]：退进去 2×斜率×半高
       { const a = r() * 6.28, sl = (o.tilt ?? 0.3) * (0.8 + r() * 0.5); o.T = [Math.cos(a) * sl, Math.sin(a) * sl]; } // 顶面歪着：圆头上削一刀斜面
       o.SL = []; for (let k = 0; k < (o.side ?? 0); k++) { const a = r() * 6.28, tt = 0.12 + r() * 0.72; o.SL.push([a, tt, o.r * (0.3 + r() * 0.2) * (1 - o.taper * tt), 1.4 + r() * 0.8]); } // 柱身上鼓出的石包（原画石柱的轮廓一鼓一收，不是直筒）
       o.L = []; for (let k = 0; k < (o.lumps ?? 0); k++) { const a = r() * 6.28, f = 0.35 + r() * 0.35; o.L.push([a, f, o.r * (0.3 + r() * 0.2) * (1 - o.taper), r()]); } // 圆头边上鼓起的几个小包（顶上高低不平，像花瓣）
+      // v64 竖裂缝：从柱顶往下劈的几道 V 形深缝（原画石峰上一道道竖的石缝，顶上分成几瓣）[方向, 起裂高度 t, 深（截面的几成）, 缝口半宽（米）]
+      o.G = []; for (let k = 0; k < (o.grooves ?? 0); k++) o.G.push([r() * 6.28, 0.25 + r() * 0.4, 0.2 + r() * 0.18, 0.25 + r() * 0.3]);
       return o;
     };
     const m = mk(c0, c0.s ?? seed * 13 + i * 5); C.push(m);
@@ -252,9 +268,10 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
     }
   });
   const sm = (a, b, k) => { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; };
+  const hy2 = (a, b) => Math.sqrt(a * a + b * b), hy3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c); // Math.hypot 在热路径上很慢
   const one = (c, x, y, z) => {
-    if (c.ell) { const [cx, cy, cz, rx, ry, rz] = c.ell; return (Math.hypot((x - cx) / rx, (y - cy) / ry, (z - cz) / rz) - 1) * Math.min(rx, ry, rz); }
-    { const far = Math.hypot(x - c.x, z - c.z) - c.ax * (1 + c.flare) * (1.15 + c.a + c.bulge + (c.head || 0)) - Math.hypot(...c.lean) * c.H - 1.5; if (far > 3) return far; } // 离柱远的格点不细算（省时）
+    if (c.ell) { const [cx, cy, cz, rx, ry, rz] = c.ell; return (hy3((x - cx) / rx, (y - cy) / ry, (z - cz) / rz) - 1) * Math.min(rx, ry, rz); }
+    { const ex = x - c.x, ez = z - c.z, far = Math.sqrt(ex * ex + ez * ez) - c.RX - c.LL * c.H - 1.5; if (far > 3) return far; } // 离柱远的格点不细算（省时）
     if (y > c.top + 3) return y - c.top;
     const capH = c.r * c.cap, yc = c.top - capH, t = Math.min(1, Math.max(0, (Math.min(y, yc) - c.y0) / c.H));
     const ox = c.x + c.lean[0] * t * t * c.H, oz = c.z + c.lean[1] * t * t * c.H;
@@ -265,22 +282,43 @@ export function pillarSdf(cols, seed = 1, { kU = 1.6 } = {}) {
     k *= 1 + c.a * Math.cos(c.k * Math.atan2(lz, lx) + c.ph + t * c.tw);
     const ax = c.ax * k, az = c.az * k, u = Math.abs(lx) / ax, v = Math.abs(lz) / az, q = Math.cbrt(u * u * u + v * v * v); // 截面：圆角方块
     const m = Math.min(ax, az);
-    let d = y < yc ? (q - 1) * m : (Math.hypot(q, (y - yc) / capH) - 1) * Math.min(m, capH); // 顶上收成圆头
+    let d = y < yc ? (q - 1) * m : (hy2(q, (y - yc) / capH) - 1) * Math.min(m, capH); // 顶上收成圆头
     for (const [a, f, tt, sl, L] of c.P) { // 斧劈削面
       const sd = Math.cos(a) * dx + Math.sin(a) * dz, h = L;
       d = Math.max(d, (sd - Math.max(m * (c.cmin ?? 0), m * f - sl * Math.min(h, Math.max(-h, y - c.y0 - c.H * tt)))) * 0.8); // cmin：削面最深削到截面的几成（细柱头不被几刀削成笔尖）
     }
     d = Math.max(d, (y - (c.top - capH * (c.tcut ?? 0.3)) + c.T[0] * dx + c.T[1] * dz) * 0.85); // 顶面
+    for (const [a, tS, dep, w] of c.G) { // 竖裂缝：越往上越深，缝口外宽里窄
+      const al = Math.cos(a) * dx + Math.sin(a) * dz, pr = -Math.sin(a) * dx + Math.cos(a) * dz, inner = m * (1 - dep * smooth(tS, tS + 0.2, t + (y > yc ? (y - yc) / c.H : 0)));
+      d = Math.max(d, -Math.max(Math.abs(pr) - w - Math.max(0, al - inner) * 0.4, inner - al) * 0.8);
+    }
     for (const [a, tt, lr, st] of c.SL) {
       const ly = (y - c.y0 - c.H * tt) / st; if (Math.abs(ly) > lr * 1.6) continue;
-      d = sm(d, Math.hypot(x - ox - Math.cos(a) * m * 0.8, ly, z - oz - Math.sin(a) * m * 0.8) - lr, lr * 0.5);
+      d = sm(d, hy3(x - ox - Math.cos(a) * m * 0.8, ly, z - oz - Math.sin(a) * m * 0.8) - lr, lr * 0.5);
     }
     if (y > yc - c.r) for (const [a, f, lr, q] of c.L) { // 圆头边上的小包
       const lx2 = x - ox - Math.cos(a) * m * f, lz2 = z - oz - Math.sin(a) * m * f, ly = y - (yc + capH * (0.1 + q * 0.4));
-      d = sm(d, (Math.hypot(lx2, ly * 0.8, lz2) - lr) * 0.9, lr * 0.6);
+      d = sm(d, (hy3(lx2, ly * 0.8, lz2) - lr) * 0.9, lr * 0.6);
     }
     if (Math.abs(d) < 2.5 && c.rough > 0) d += c.rough * ((vn3(x * 0.2, y * 0.05, z * 0.2, c.s) - 0.5) * 1.3 + (vn3(x * 0.55, y * 0.14, z * 0.55, c.s + 1) - 0.5) * 0.6); // 顺柱身竖拉长的起伏（竖皴的底子）
+    if (c.fine && Math.abs(d) < 1.5) d += c.fine * (vn3(x * 1.2, y * 0.3, z * 1.2, c.s + 2) - 0.5); // v64 细的竖棱（网格密了才看得出）
     return d;
   };
-  return (x, y, z) => { let d = 1e9; for (const c of C) { const e = one(c, x, y, z); d = d === 1e9 ? e : sm(d, e, c.kU ?? kU); } return d; };
+  // 并起来：某根柱离这点的下界已经比眼下的 d 还远出一个平滑半径，它就动不了结果，不细算（v64 网格加密后省时）
+  const lb = (c, x, y, z) => { if (c.ell) return -1e9; const ex = x - c.x, ez = z - c.z; return Math.max(Math.sqrt(ex * ex + ez * ez) - c.RX - c.LL * c.H - 2.5 - c.rough - (c.fine || 0), y - c.top - 1.5 - c.rough); };
+  return (x, y, z) => { let d = 1e9; for (const c of C) { const k = c.kU ?? kU; if (d !== 1e9 && lb(c, x, y, z) > d + k) continue; const e = one(c, x, y, z); d = d === 1e9 ? e : sm(d, e, k); } return d; };
+}
+
+// v64 一簇石柱取面（主线程和 rockworker.js 共用）：cols 里每根柱可带 tn（色），格点取离它最近的那根柱的色（柱与柱一瓣瓣颜色不同）
+export function pillarArrays({ cols, seed, cell, o, tone, B, sharp }) {
+  const P = cols.filter((c) => !c.ell);
+  const tf = P.some((c) => c.tn != null) ? (x, y, z) => {
+    let best = 1e9, tn = tone;
+    for (const c of P) {
+      const H = c.top - c.y0, t = Math.min(1, Math.max(0, (y - c.y0) / H)), d = Math.hypot(x - c.x - (c.lean?.[0] ?? 0) * t * t * H, z - c.z - (c.lean?.[1] ?? 0) * t * t * H) / c.r;
+      if (d < best) { best = d; tn = c.tn ?? tone; }
+    }
+    return tn;
+  } : tone;
+  return sdfArrays(pillarSdf(cols, seed, o), B, cell, { hy: [B[2] + 2, B[3] - 1], tone: tf, occ: Math.max(0.5, cell * 1.2), smoothN: !sharp, coarse: sharp ? 3 : 0 });
 }
