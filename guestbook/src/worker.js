@@ -1,14 +1,17 @@
 // 玉阳洞天 · 题名壁后端（Cloudflare Worker + D1）
-//   GET  /api/names?limit=80          最近的题名（不含隐藏的）
+//   GET  /api/names?limit=80          最近的题名（不含隐藏的；待审的只回名字，带 pending: true）
 //   POST /api/names                   题名 {name, place, msg, sns, handle, hp, t}
-//   GET  /admin                       管理页（要 ADMIN_TOKEN）：审核带账号的题名、隐藏、删除
+//   GET  /admin                       管理页（要 ADMIN_TOKEN）：审核留言、隐藏、删除
 //   GET  /api/admin/list              全部题名（待审的排在最前），要 Authorization: Bearer <ADMIN_TOKEN>
-//   POST /api/admin/approve {id}      通过（连账号一起上墙）
-//   POST /api/admin/dropsns {id}      去掉账号：待审的就只把名字刻上墙，已上墙的把账号撤掉
+//   POST /api/admin/approve {id}      通过（留言、来处、账号一起显示）
+//   POST /api/admin/dropmsg {id}      去掉留言：待审的把留言删掉、其余照常上墙；已上墙的把留言撤掉
+//   POST /api/admin/dropsns {id}      去掉账号（不改上墙与否）
 //   POST /api/admin/hide {id, hidden} 隐藏 / 显示
 //   POST /api/admin/delete {id}       删除
 //
-// hidden：0 = 在墙上，1 = 被你隐藏，2 = 待审（v55 起：带社交账号的题名，或 MODERATE=1 时的全部新题名）
+// hidden：0 = 在墙上，1 = 被你隐藏，2 = 待审
+// v66（Yang 2026-12-03）：审的是「留一句」。没写留言的直接上墙（带账号也一样）；写了留言的进待审，
+// 但名字先刻上墙，旁边注「留言待审」，让人知道他题过、留言在等主人过目。MODERATE=1 时全部新题名进待审，待审的整条不上墙
 import { BANNED } from './words.js';
 
 // 字数按字宽算（v54）：汉字、假名、谚文、全角符号、表情算 2，西文字母、数字、空格、半角标点算 1。
@@ -77,11 +80,15 @@ function json(obj, status = 200, headers = {}, extra = {}) {
   return new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json; charset=utf-8', ...headers, ...extra } });
 }
 
+// 待审的题名在墙上只露名字：来处、留言、账号等通过后才给
+const pendingItem = (it) => ({ id: it.id, name: it.name, place: '', msg: '', sns: '', handle: '', ts: it.ts, pending: true });
 async function list(url, env, cors) {
   const limit = Math.max(1, Math.min(200, parseInt(url.searchParams.get('limit') || '80', 10) || 80));
-  const { results } = await env.DB.prepare('SELECT id, name, place, msg, sns, handle, ts FROM names WHERE hidden = 0 ORDER BY id DESC LIMIT ?').bind(limit).all();
-  const total = (await env.DB.prepare('SELECT COUNT(*) AS n FROM names WHERE hidden = 0').first()).n;
-  return json({ items: results, total }, 200, cors, { 'Cache-Control': 'public, max-age=20' });
+  const vis = env.MODERATE === '1' ? 'hidden = 0' : 'hidden IN (0, 2)';
+  const { results } = await env.DB.prepare(`SELECT id, name, place, msg, sns, handle, ts, hidden FROM names WHERE ${vis} ORDER BY id DESC LIMIT ?`).bind(limit).all();
+  const items = results.map(({ hidden, ...it }) => (hidden === PENDING ? pendingItem(it) : it));
+  const total = (await env.DB.prepare(`SELECT COUNT(*) AS n FROM names WHERE ${vis}`).first()).n;
+  return json({ items, total }, 200, cors, { 'Cache-Control': 'public, max-age=20' });
 }
 
 // 清洗：统一全角半角、去掉控制字符和零宽字符、合并空白
@@ -145,11 +152,14 @@ async function create(req, env, cors) {
   const dup = await env.DB.prepare('SELECT id FROM names WHERE name = ? AND place = ? AND msg = ? AND ts > ? LIMIT 1').bind(name, place, msg, now - 7 * DAY).first();
   if (dup) return json({ error: '这一条已经刻在壁上了' }, 409, cors);
 
-  // 带账号的先审后上；MODERATE=1 时全部先审
-  const hidden = handle || env.MODERATE === '1' ? PENDING : 0;
+  // v66 写了留言的先审（名字先上墙，注「留言待审」）；没写留言的直接上墙。MODERATE=1 时全部先审，整条不上墙
+  const moderateAll = env.MODERATE === '1';
+  const hidden = moderateAll || msg ? PENDING : 0;
   const r = await env.DB.prepare('INSERT INTO names (name, place, msg, sns, handle, ts, iphash, hidden) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').bind(name, place, msg, sns, handle, now, iphash, hidden).run();
   const item = { id: r.meta.last_row_id, name, place, msg, sns, handle, ts: now };
-  return json(hidden ? { ok: true, pending: true, review: handle ? 'sns' : 'all' } : { ok: true, item }, 200, cors);
+  if (!hidden) return json({ ok: true, item }, 200, cors);
+  if (moderateAll) return json({ ok: true, pending: true, review: 'all' }, 200, cors);
+  return json({ ok: true, pending: true, review: 'msg', item: pendingItem(item) }, 200, cors);
 }
 
 function authed(req, env) {
@@ -171,7 +181,8 @@ async function admin(req, url, env) {
   const b = await req.json().catch(() => ({}));
   const id = parseInt(b.id, 10); if (!id) return json({ error: 'id?' }, 400, h);
   if (url.pathname === '/api/admin/approve') { await env.DB.prepare('UPDATE names SET hidden = 0 WHERE id = ?').bind(id).run(); return json({ ok: true }, 200, h); }
-  if (url.pathname === '/api/admin/dropsns') { await env.DB.prepare("UPDATE names SET sns = '', handle = '', hidden = CASE WHEN hidden = 2 THEN 0 ELSE hidden END WHERE id = ?").bind(id).run(); return json({ ok: true }, 200, h); }
+  if (url.pathname === '/api/admin/dropmsg') { await env.DB.prepare("UPDATE names SET msg = '', hidden = CASE WHEN hidden = 2 THEN 0 ELSE hidden END WHERE id = ?").bind(id).run(); return json({ ok: true }, 200, h); }
+  if (url.pathname === '/api/admin/dropsns') { await env.DB.prepare("UPDATE names SET sns = '', handle = '' WHERE id = ?").bind(id).run(); return json({ ok: true }, 200, h); }
   if (url.pathname === '/api/admin/hide') { await env.DB.prepare('UPDATE names SET hidden = ? WHERE id = ?').bind(b.hidden ? 1 : 0, id).run(); return json({ ok: true }, 200, h); }
   if (url.pathname === '/api/admin/delete') { await env.DB.prepare('DELETE FROM names WHERE id = ?').bind(id).run(); return json({ ok: true }, 200, h); }
   return json({ error: 'not found' }, 404, h);
@@ -185,7 +196,7 @@ small{color:#7a6f5c}a{color:#8f2f1f}.tag{display:inline-block;font-size:12px;pad
 .ok{background:#2f5e45;color:#fff;border:0;border-radius:3px}.sum{margin:10px 0 0}.sum b{color:#b23a26}</style>
 <h1>题名壁 · 管理</h1>
 <p><input id="tk" type="password" placeholder="ADMIN_TOKEN" size="34"> <button id="go">读取</button> <small>口令只存在这台电脑的浏览器里</small></p>
-<p><small>带社交账号的题名先放在「待审」（淡黄底，排在最前）。点账号链接看一眼对方主页：没问题就「通过」，名字连账号一起上墙；账号不妥但名字可以，点「只刻名字」；都不行就「删除」。</small></p>
+<p><small>写了留言的题名先放在「待审」（淡黄底，排在最前）：石壁上已经先刻了名字，旁边注「留言待审」，来处、留言、账号要等你处理。看过没问题就「通过」；留言不妥、别的可以，点「去掉留言」（留言删掉，其余上墙）；账号不妥点「去掉账号」；都不行就「删除」。没写留言的题名（带不带账号）直接上墙。</small></p>
 <div id="out"></div>
 <script>
 const tk=document.getElementById('tk');tk.value=localStorage.getItem('gbtk')||'';
@@ -195,8 +206,8 @@ const SNS={weibo:'微博',xhs:'小红书',x:'X',instagram:'Instagram',github:'Gi
 const btn=(a,id,label,extra)=>'<button data-a="'+a+'" data-id="'+id+'"'+(extra||'')+'>'+label+'</button> ';
 function acct(it){if(!it.handle)return '<small>—</small>';const t=esc((SNS[it.sns]||it.sns)+' '+(it.sns==='weibo'||it.sns==='xhs'?'':'@')+it.handle);
 return it.url?'<a href="'+esc(it.url)+'" target="_blank" rel="noopener noreferrer">'+t+' ↗</a>':t+'<br><small>小红书号，没有网址，到小红书里搜</small>';}
-function acts(it){if(it.hidden===2)return btn('approve',it.id,'通过',' class="ok"')+(it.handle?btn('dropsns',it.id,'只刻名字'):'')+btn('delete',it.id,'删除');
-return btn('hide',it.id,it.hidden?'显示':'隐藏',' data-h="'+(it.hidden?0:1)+'"')+(it.handle&&!it.hidden?btn('dropsns',it.id,'去掉账号'):'')+btn('delete',it.id,'删除');}
+function acts(it){const more=(it.msg?btn('dropmsg',it.id,'去掉留言'):'')+(it.handle?btn('dropsns',it.id,'去掉账号'):'')+btn('delete',it.id,'删除');
+return (it.hidden===2?btn('approve',it.id,'通过',' class="ok"'):btn('hide',it.id,it.hidden?'显示':'隐藏',' data-h="'+(it.hidden?0:1)+'"'))+more;}
 async function load(){localStorage.setItem('gbtk',tk.value);const j=await api('/api/admin/list');const o=document.getElementById('out');
 if(j.error){o.textContent=j.error;return;}
 const shown=j.items.filter(it=>it.hidden===0).length,hid=j.items.filter(it=>it.hidden===1).length;

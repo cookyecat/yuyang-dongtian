@@ -50,7 +50,8 @@ const LAT_SPLIT = new RegExp(`${LAT}|.`, 'gsu'), LAT_ONE = new RegExp(`^${LAT}$`
 
 // ---------- 社交账号（v55） ----------
 // 游人只选平台、填用户名，主页链接由这里按平台的固定格式拼出来，不收网址，所以点开只会去这五家的主页。
-// 带账号的题名先审后上（后端 hidden = 2，Yang 在 /admin 里点「通过」）。石屏上照旧只刻名字，题名框里点开名字才看到账号。
+// 石屏上只刻名字，题名框里点开名字才看到账号。v66 起审的是留言：没写留言的（带不带账号）直接上墙；
+// 写了留言的，名字先刻上，注「留言待审」（后端 hidden = 2，只回名字和 pending: true），Yang 在 /admin 里点「通过」后来处、留言、账号才显示。
 // 后端 guestbook/src/worker.js 有同一张表（平台、格式），两边改要一起改。
 const XHS_ID = /^[0-9a-f]{24}$/; // 小红书主页链接里那串 ID；小红书号没有对应的网址，卡片上只给号码和「复制」
 export const SNS = {
@@ -232,11 +233,12 @@ function wallTexture(items) { // 北壁题名：右起，大字「题名壁」�
       const nameSize = fit(it.name, [...it.name].length > 6 ? 54 : 70, TOP);
       const yy = vline(g, it.name, x, TOP, nameSize, KAI, 'rgba(30,26,20,.9)');
       const sub = (it.place ? `自${it.place}来游 ` : '到此一游 ') + ganzhiDate(it.ts);
+      const note = it.pending ? '留言待审' : it.msg; // v66 留言在等主人过目：留言那一列换成一行淡朱色小字
       const subY = Math.max(yy + 20, TOP + nameSize * 2), small = TOP + nameSize * 0.6;
       let cx = x - nameSize * 0.5 - 22, last = x; // 小字列离名字半个大字再空一点，大字（70）也不会压到
-      if (subY + len(sub, 32) <= BOT) vline(g, sub, x + (it.msg ? 22 : 0), subY, 32, KAI, 'rgba(30,26,20,.7)');
+      if (subY + len(sub, 32) <= BOT) vline(g, sub, x + (note ? 22 : 0), subY, 32, KAI, 'rgba(30,26,20,.7)');
       else { vline(g, sub, cx, small, fit(sub, 32, small), KAI, 'rgba(30,26,20,.7)'); last = cx; cx -= 38; }
-      if (it.msg) { vline(g, it.msg, cx, small, fit(it.msg, 34, small), KAI, 'rgba(30,26,20,.72)'); last = cx; }
+      if (note) { vline(g, note, cx, small, it.pending ? 30 : fit(note, 34, small), KAI, it.pending ? 'rgba(150,48,30,.72)' : 'rgba(30,26,20,.72)'); last = cx; }
       spans.push({ id: it.id, x0: last - 44, x1: x + Math.max(44, nameSize * 0.6) });
       x = last === x ? x - 96 : last - 88;
     }
@@ -421,10 +423,12 @@ export function initCreditUI({ onFlyEnd, onFlyWall, onWallItems }) {
     const vt = (tag, s) => (LAT_ONE.test(s) ? `<${tag} class="lat">${esc(s)}</${tag}>`
       : `<${tag}>${(s.match(LAT_SPLIT) || []).map((p) => (LAT_ONE.test(p) ? `<em class="lr">${esc(p)}</em>` : esc(p))).join('')}</${tag}>`);
     // v55 每一列都能点开看小卡片；留了社交账号的，落款小字后面盖一枚小朱印作记号（账号本身只在卡片上）
+    // v66 留言待审的：名字照常，留言那一行换成淡朱色的「留言待审」
     list.innerHTML = items.map((it) => {
       const s = snsOf(it), tip = s ? t(`点开看 ${it.name} 的${s.zh}`, `Open to see ${it.name}’s ${s.en}`) : t('点开看', 'Open');
       const tail = vt('span', sub(it)).replace(/<\/span>$/, s ? '<u class="tb-seal" aria-hidden="true"></u></span>' : '</span>');
-      return `<div class="tb-col${s ? ' sns' : ''}" role="button" tabindex="0" data-id="${esc(it.id)}" title="${esc(tip)}">${vt('b', it.name)}${it.msg ? vt('i', it.msg) : ''}${tail}</div>`;
+      const line = it.pending ? vt('i', t('留言待审', 'Line awaiting review')) : it.msg ? vt('i', it.msg) : '';
+      return `<div class="tb-col${s ? ' sns' : ''}${it.pending ? ' pend' : ''}" role="button" tabindex="0" data-id="${esc(it.id)}" title="${esc(tip)}">${vt('b', it.name)}${line}${tail}</div>`;
     }).join('');
     if (cardId != null) list.querySelector(`.tb-col[data-id="${CSS.escape(String(cardId))}"]`)?.classList.add('on'); // 重画时卡片还开着，这一列照旧高亮
   }
@@ -445,7 +449,8 @@ export function initCreditUI({ onFlyEnd, onFlyWall, onWallItems }) {
         : `<div class="tbc-acct">${label}<span>${esc(handleShown(it))}</span><button type="button" class="tbc-copy">${t('复制', 'Copy')}</button></div><small>${t('在小红书里搜这个号就能找到', 'Search for this ID in the Xiaohongshu app')}</small>`;
     }
     card.innerHTML = `<button type="button" class="close" aria-label="${t('合上', 'Close')}">×</button><div class="tbc-name">${esc(it.name)}</div>`
-      + `<div class="tbc-sub">${esc(sub(it))}</div>${it.msg ? `<div class="tbc-msg">${t('「', '“')}${esc(it.msg)}${t('」', '”')}</div>` : ''}${acct}`;
+      + `<div class="tbc-sub">${esc(sub(it))}</div>${it.msg ? `<div class="tbc-msg">${t('「', '“')}${esc(it.msg)}${t('」', '”')}</div>` : ''}${acct}`
+      + (it.pending ? `<div class="tbc-pend">${t('留了一句话，正等主人过目，通过后和来处、账号一起显示。', 'Left a line, which will appear (with where they are from and any account) once the host has looked it over.')}</div>` : '');
     card.querySelector('.close').onclick = hideCard;
     const cp = card.querySelector('.tbc-copy');
     if (cp) cp.onclick = async () => { try { await navigator.clipboard.writeText(it.handle); cp.textContent = t('已复制', 'Copied'); } catch (e) { cp.textContent = it.handle; } };
@@ -521,10 +526,12 @@ export function initCreditUI({ onFlyEnd, onFlyWall, onWallItems }) {
     try {
       const j = await postName({ name, place, msg: m, sns, handle, hp: $('tbHp').value, t: Date.now() - openedAt });
       try { localStorage.setItem('yydt-tibi', String(Date.now())); } catch (err) {}
-      msg.textContent = j.pending
-        ? (handle ? t('题名已收到。带账号的题名要等主人过目，通过后就刻上石壁。', 'Received. Entries with an account are carved once the host has looked them over.')
-          : t('题名已收到，主人过目后就刻上石壁。', 'Received. Your name will be carved once the host has looked it over.'))
-        : t(`已刻在玉女潭边的石屏上：${name}${place ? ' 自' + place + '来游' : ' 到此一游'}。`, `Carved on the stone screen by the Jade Maiden Pool: “${name}${place ? ', from ' + place : ' was here'}”.`);
+      // v66 写了留言的：名字已经上墙（j.item 带 pending），留言等主人过目；后端开了 MODERATE=1 时整条待审，没有 j.item
+      msg.textContent = j.pending && j.item
+        ? t(`已刻在玉女潭边的石屏上：${name}。留言要等主人过目，通过后显示。`, `Carved on the stone screen by the Jade Maiden Pool: “${name}”. Your line will appear once the host has looked it over.`)
+        : j.pending
+          ? t('题名已收到，主人过目后就刻上石壁。', 'Received. Your name will be carved once the host has looked it over.')
+          : t(`已刻在玉女潭边的石屏上：${name}${place ? ' 自' + place + '来游' : ' 到此一游'}。`, `Carved on the stone screen by the Jade Maiden Pool: “${name}${place ? ', from ' + place : ' was here'}”.`);
       form.reset(); langSns();
       if (j.item) { items = [j.item, ...(items || [])]; render(); onWallItems(items); } else refresh(true);
     } catch (err) { msg.textContent = err.message; }

@@ -256,11 +256,13 @@ body:not(.unveiled) #aseal{opacity:0;pointer-events:none;} /* v65 开场原画�
 .tb-col:focus-visible{box-shadow:0 0 0 2px rgba(63,122,92,.55);}
 .tb-seal{display:inline-block;width:.75em;height:.75em;margin:.4em 0 0;vertical-align:middle;background:#b23a26;border-radius:1.5px;opacity:.88;box-shadow:inset 0 0 0 1.5px rgba(255,236,220,.35);text-decoration:none;}
 .tb-col span.lat .tb-seal{margin:0 0 0 .5em;}
+.tb-col.pend i{color:#8f2f1f;opacity:.75;} /* v66 留言待审 */
 #tbCard{position:absolute;z-index:3;width:250px;max-width:calc(100% - 16px);padding:14px 16px 12px;border-radius:3px;background:#f7f0de;border:1px solid rgba(42,38,32,.16);box-shadow:0 12px 32px rgba(0,0,0,.3);font-size:14px;line-height:1.6;color:var(--ink);}
 #tbCard .close{top:2px;right:2px;font-size:20px;}
 .tbc-name{font:400 26px/1.25 "STKaiti","KaiTi","Kaiti SC",var(--f-brush);margin:0 22px 2px 0;word-break:break-word;}
 .tbc-sub{font-size:12.5px;color:#7a6f5c;}
 .tbc-msg{margin-top:6px;font-family:"STKaiti","KaiTi","Kaiti SC",var(--f-body);font-size:15px;}
+.tbc-pend{margin-top:8px;font-size:12.5px;line-height:1.55;color:#8f2f1f;} /* v66 留言待审 */
 .tbc-acct{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:9px;border-top:1px solid rgba(42,38,32,.15);font-size:15px;color:var(--ink);word-break:break-all;}
 .paper a.tbc-acct{color:#8f2f1f;border-bottom:0;}
 .paper a.tbc-acct:hover span{text-decoration:underline;}
@@ -488,11 +490,11 @@ body:not(.unveiled) #aseal{opacity:0;pointer-events:none;} /* v65 开场原画�
     <label class="wide"><span class="zh">留一句（可不填）</span><span class="en">A line of your own (optional)</span><input id="tbText" placeholder="二十字以内" data-en-placeholder="Up to 40 characters"></label>
     <div class="tb-sns"><label for="tbHandle"><span class="zh">社交账号（可不填）</span><span class="en">Social account (optional)</span></label>
       <div class="tb-snsrow"><select id="tbSns" aria-label="平台" data-en-aria-label="Platform"><option value="">选平台</option><option value="weibo">微博</option><option value="xhs">小红书</option><option value="x">X</option><option value="instagram">Instagram</option><option value="github">GitHub</option></select><input id="tbHandle" autocapitalize="off" spellcheck="false" placeholder="用户名，或贴上主页链接" data-en-placeholder="Username, or paste your profile link"></div>
-      <small><span class="zh">石壁上只刻名字，别人点开你的名字才看得到账号。带账号的题名要等主人过目，通过后才刻上。</span><span class="en">Only your name is carved on the stone; your account shows when someone opens your name. Entries with an account are carved once the host has looked them over.</span></small></div>
+      <small><span class="zh">石壁上只刻名字，别人点开你的名字才看得到账号。</span><span class="en">Only your name is carved on the stone; your account shows when someone opens your name.</span></small></div>
     <input id="tbHp" class="hp" tabindex="-1" aria-hidden="true" name="website">
     <div class="go2"><button type="submit"><span class="zh">题上石壁</span><span class="en">Carve It in Stone</span></button><span id="tbMsg"></span></div>
   </form>
-  <p class="tb-note"><span class="zh">名字和留言里请勿留电话、网址；想让人找到你，填社交账号就好。不雅的字句会被拦下。</span><span class="en">Please keep phone numbers and web addresses out of your name and line; to let people find you, add a social account instead. Improper words will be turned away. </span><a href="#" id="tbBa"><span class="zh">看跋</span><span class="en">Read the colophon</span></a> · <a href="#" id="tbGo"><span class="zh">去玉女潭看题名壁</span><span class="en">See the wall at the Jade Maiden Pool</span></a></p>
+  <p class="tb-note"><span class="zh">名字和留言里请勿留电话、网址；想让人找到你，填社交账号就好。写了留言的，名字先刻上，留言等主人过目后显示。不雅的字句会被拦下。</span><span class="en">Please keep phone numbers and web addresses out of your name and line; to let people find you, add a social account instead. If you leave a line, your name goes up at once and the line appears once the host has looked it over. Improper words will be turned away. </span><a href="#" id="tbBa"><span class="zh">看跋</span><span class="en">Read the colophon</span></a> · <a href="#" id="tbGo"><span class="zh">去玉女潭看题名壁</span><span class="en">See the wall at the Jade Maiden Pool</span></a></p>
 </div></div>
 <div id="dbg" hidden></div>
 <script type="module" src="js/main.js"></script>
