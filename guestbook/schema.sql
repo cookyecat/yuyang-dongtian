@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS names (
   handle  TEXT    NOT NULL DEFAULT '', -- 该平台的用户名（可空），主页链接由程序拼，v55
   ts      INTEGER NOT NULL,          -- 毫秒时间戳
   iphash  TEXT    NOT NULL DEFAULT '', -- 加盐散列后的 IP，只用来限流，看不出原 IP
-  hidden  INTEGER NOT NULL DEFAULT 0 -- 0 = 在墙上，1 = 被你隐藏，2 = 待审（带账号的，或开了先审后刻）
+  hidden  INTEGER NOT NULL DEFAULT 0 -- 0 = 在墙上，1 = 被你隐藏，2 = 待审（v66 起：写了留言的，墙上只露名字；或开了先审后刻）
 );
 CREATE INDEX IF NOT EXISTS idx_names_vis ON names (hidden, id DESC);
 CREATE INDEX IF NOT EXISTS idx_names_ip  ON names (iphash, ts);
